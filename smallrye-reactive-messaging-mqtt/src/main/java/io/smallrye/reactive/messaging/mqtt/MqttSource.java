@@ -36,7 +36,10 @@ public class MqttSource {
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean alive = new AtomicBoolean();
     private final AtomicBoolean consumed = new AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
     private final Clients.ClientHolder holder;
+    private final String topic;
+    private final boolean unsubscribeOnDisconnection;
 
     public MqttSource(Vertx vertx, MqttConnectorIncomingConfiguration config,
             Instance<ClientCustomizer<MqttClientSessionOptions>> configCustomizers,
@@ -52,7 +55,8 @@ public class MqttSource {
                 MqttHelpers.createClientOptions(config, instances));
 
         channel = config.getChannel();
-        String topic = config.getTopic().orElse(channel);
+        topic = config.getTopic().orElse(channel);
+        unsubscribeOnDisconnection = config.getUnsubscribeOnDisconnection();
         int qos = config.getQos();
         boolean broadcast = config.getBroadcast();
         healthEnabled = config.getHealthEnabled();
@@ -71,7 +75,7 @@ public class MqttSource {
                 || retainHandling != RetainedHandlingPolicy.SEND_AT_SUBSCRIBE || subscriptionIdentifier != null;
 
         final Context root = Context.newInstance(((VertxInternal) vertx.getDelegate()).createEventLoopContext());
-        holder = Clients.getHolder(vertx, options, sessionCustomizers).retain(channel);
+        holder = Clients.retain(vertx, options, sessionCustomizers, channel);
         holder.start().onSuccess(ignore -> started.set(true));
 
         this.source = Multi.createFrom().<MqttPublishMessage> publisher(subscriber -> {
@@ -89,7 +93,8 @@ public class MqttSource {
                         alive.set(true);
                     });
         })
-                .select().where(m -> MqttTopicHelper.matches(actualTopicFilter, m.topicName()))
+                // Once closed, the channel gets nothing more, even if the shared client keeps receiving for others.
+                .select().where(m -> !closed.get() && MqttTopicHelper.matches(actualTopicFilter, m.topicName()))
                 .onOverflow().buffer(config.getBufferSize())
                 .emitOn(c -> VertxContext.runOnContext(root.getDelegate(), c))
                 .onItem().transform(m -> new ReceivingMqttMessage(m, onNack))
@@ -101,7 +106,7 @@ public class MqttSource {
                 })
                 .onCancellation().call(() -> {
                     alive.set(false);
-                    if (config.getUnsubscribeOnDisconnection())
+                    if (unsubscribeOnDisconnection)
                         return Uni
                                 .createFrom()
                                 .completionStage(holder.getClient()
@@ -113,6 +118,23 @@ public class MqttSource {
                     alive.set(false);
                     log.unableToConnectToBroker(e);
                 });
+    }
+
+    /**
+     * Closes this channel: it stops receiving messages, unsubscribes from its topic if
+     * {@code unsubscribe-on-disconnection} is set, and releases the shared client, which is stopped once no channel
+     * uses it anymore.
+     *
+     * @return a future completed when the client is stopped or still used by other channels
+     */
+    public Future<Void> close() {
+        if (!closed.compareAndSet(false, true)) {
+            return Future.succeededFuture();
+        }
+        alive.set(false);
+        Future<Void> unsubscribed = unsubscribeOnDisconnection ? holder.getClient().unsubscribe(topic)
+                : Future.succeededFuture();
+        return unsubscribed.transform(ignored -> Clients.release(holder, channel));
     }
 
     private MqttFailureHandler createFailureHandler(MqttFailureHandler.Strategy strategy, String channel) {
