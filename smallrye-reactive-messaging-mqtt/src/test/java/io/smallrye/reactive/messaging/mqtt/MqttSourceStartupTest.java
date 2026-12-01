@@ -5,7 +5,12 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -16,12 +21,14 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption.RetainedHandlingPolicy;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.operators.multi.processors.BroadcastProcessor;
 import io.smallrye.mutiny.subscription.Cancellable;
+import io.smallrye.reactive.messaging.health.HealthReport;
 import io.smallrye.reactive.messaging.mqtt.session.MqttClientSession;
 import io.smallrye.reactive.messaging.mqtt.session.RequestedQoS;
 import io.smallrye.reactive.messaging.test.common.config.MapBasedConfig;
@@ -70,7 +77,7 @@ class MqttSourceStartupTest {
         when(holder.getClient()).thenReturn(client);
         when(holder.start()).thenReturn(Future.succeededFuture());
 
-        var replay = (org.mockito.stubbing.Answer<Future<Integer>>) invocation -> {
+        var replay = (Answer<Future<Integer>>) invocation -> {
             for (int i = 0; i < MESSAGE_COUNT; i++) {
                 var message = io.vertx.mqtt.messages.MqttPublishMessage.create(i + 1, MqttQoS.AT_LEAST_ONCE,
                         false, true, topic, Buffer.buffer(Integer.toString(i)));
@@ -114,6 +121,10 @@ class MqttSourceStartupTest {
             // Connection readiness remains available before the consumer attaches.
             verify(holder).start();
             verifyNoInteractions(client);
+            // Liveness follows the connection until the channel is consumed
+            var liveness = HealthReport.builder();
+            source.isAlive(liveness);
+            assertThat(liveness.build().isOk()).isTrue();
 
             List<Integer> received = new CopyOnWriteArrayList<>();
             var subscription = Multi.createFrom().publisher(source.getSource()).subscribe().with(
