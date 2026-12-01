@@ -80,6 +80,10 @@ to influence how the message is going to be written to JMS.
 
 The metadata allow adding properties but also override the destination.
 
+The metadata can also set the delivery mode, priority, delivery delay and time to live
+of a single message (`withDeliveryMode`, `withPriority`, `withDeliveryDelay`, `withTimeToLive`).
+When not set, the channel configuration (`delivery-mode`, `priority`, `delivery-delay`, `ttl`) applies.
+
 ## Acknowledgement
 
 Once the JMS message is sent to the JMS server, the message is
