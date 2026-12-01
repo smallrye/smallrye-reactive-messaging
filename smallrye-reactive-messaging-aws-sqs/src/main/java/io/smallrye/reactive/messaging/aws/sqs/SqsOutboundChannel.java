@@ -54,7 +54,6 @@ public class SqsOutboundChannel {
         this.groupId = conf.getGroupId().orElse(null);
         this.jsonMapping = jsonMapping;
         this.subscriber = MultiUtils.via(multi -> multi
-                .onSubscription().call(s -> queueUrlUni)
                 .plug(stream -> {
                     if (batch) {
                         return stream.group().intoLists().of(batchSize, batchDelay)
@@ -79,6 +78,22 @@ public class SqsOutboundChannel {
         return subscriber;
     }
 
+    // Resolve the channel queue url lazily, only for messages not carrying their own,
+    // so a missing channel queue does not block dynamic queue urls (#3048).
+    private Uni<String> queueUrlFor(Message<?> m) {
+        Object payload = m.getPayload();
+        if (payload instanceof SendMessageRequest request && request.queueUrl() != null) {
+            return Uni.createFrom().item(request.queueUrl());
+        }
+        if (!(payload instanceof SendMessageRequest.Builder)) { // builders always get the channel url
+            String url = m.getMetadata(SqsOutboundMetadata.class).map(SqsOutboundMetadata::getQueueUrl).orElse(null);
+            if (url != null) {
+                return Uni.createFrom().item(url);
+            }
+        }
+        return queueUrlUni.onFailure().invoke(this::reportFailure);
+    }
+
     private Uni<Void> publishMessage(SqsAsyncClient client, Message<?> m) {
         if (closed.get()) {
             return Uni.createFrom().voidItem();
@@ -86,7 +101,7 @@ public class SqsOutboundChannel {
         if (m.getPayload() == null) {
             return Uni.createFrom().nullItem();
         }
-        return queueUrlUni.map(queueUrl -> getSendMessageRequest(queueUrl, m))
+        return queueUrlFor(m).map(queueUrl -> getSendMessageRequest(queueUrl, m))
                 .chain(request -> Uni.createFrom().completionStage(() -> client.sendMessage(request)))
                 .invoke(r -> AwsSqsLogging.log.messageSentToChannel(channel, r.messageId(), r.sequenceNumber()))
                 .onItemOrFailure().transformToUni((response, t) -> {
