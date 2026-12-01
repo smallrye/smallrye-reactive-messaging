@@ -37,6 +37,10 @@ class JmsSink {
     private final boolean sessionSharingEnabled;
     private final String destinationName;
     private final String destinationType;
+    private final int defaultDeliveryMode;
+    private final long defaultDeliveryDelay;
+    private final long defaultTimeToLive;
+    private final int defaultPriority;
 
     JmsSink(JmsResourceHolder<JMSProducer> resourceHolder, JmsConnectorOutgoingConfiguration config,
             Instance<OpenTelemetry> openTelemetryInstance, JsonMapping jsonMapping,
@@ -59,25 +63,25 @@ class JmsSink {
         Duration retryInitialDelay = Duration.parse(config.getRetryInitialDelay());
         Duration retryMaxDelay = Duration.parse(config.getRetryMaxDelay());
         double retryJitter = config.getRetryJitter();
+        this.defaultDeliveryMode = config.getDeliveryMode().map(v -> {
+            if (v.equalsIgnoreCase("persistent")) {
+                return DeliveryMode.PERSISTENT;
+            } else if (v.equalsIgnoreCase("non_persistent")) {
+                return DeliveryMode.NON_PERSISTENT;
+            } else {
+                throw ex.illegalArgumentInvalidDeliveryMode(v);
+            }
+        }).orElse(jakarta.jms.Message.DEFAULT_DELIVERY_MODE);
+        this.defaultDeliveryDelay = config.getDeliveryDelay().orElse(jakarta.jms.Message.DEFAULT_DELIVERY_DELAY);
+        this.defaultTimeToLive = config.getTtl().orElse(jakarta.jms.Message.DEFAULT_TIME_TO_LIVE);
+        this.defaultPriority = config.getPriority().orElse(jakarta.jms.Message.DEFAULT_PRIORITY);
         this.resourceHolder = resourceHolder.configure(r -> getDestination(r.getContext(), name, type),
                 r -> {
                     JMSContext context = r.getContext();
                     JMSProducer producer = context.createProducer();
-                    config.getDeliveryDelay().ifPresent(producer::setDeliveryDelay);
-                    config.getDeliveryMode().ifPresent(v -> {
-                        if (v.equalsIgnoreCase("persistent")) {
-                            producer.setDeliveryMode(DeliveryMode.PERSISTENT);
-                        } else if (v.equalsIgnoreCase("non_persistent")) {
-                            producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
-                        } else {
-                            throw ex.illegalArgumentInvalidDeliveryMode(v);
-                        }
-                    });
                     config.getDisableMessageId().ifPresent(producer::setDisableMessageID);
                     config.getDisableMessageTimestamp().ifPresent(producer::setDisableMessageTimestamp);
                     config.getCorrelationId().ifPresent(producer::setJMSCorrelationID);
-                    config.getTtl().ifPresent(producer::setTimeToLive);
-                    config.getPriority().ifPresent(producer::setPriority);
                     config.getReplyTo().ifPresent(rt -> {
                         String replyToDestinationType = config.getReplyToDestinationType();
                         Destination replyToDestination;
@@ -153,6 +157,7 @@ class JmsSink {
         }
         // If the payload is a JMS Message, send it as it is, ignoring metadata.
         if (payload instanceof jakarta.jms.Message) {
+            configureProducer(producer, null);
             outgoingTrace(destination, message, (jakarta.jms.Message) payload);
             return dispatch(message, xaMeta, producer, destination, (jakarta.jms.Message) payload);
         }
@@ -179,9 +184,7 @@ class JmsSink {
                 String correlationId = metadata.getCorrelationId();
                 Destination replyTo = metadata.getReplyTo();
                 Destination dest = metadata.getDestination();
-                int deliveryMode = metadata.getDeliveryMode();
                 String type = metadata.getType();
-                int priority = metadata.getPriority();
                 JmsProperties properties = metadata.getProperties();
                 if (correlationId != null) {
                     outgoing.setJMSCorrelationID(correlationId);
@@ -192,24 +195,9 @@ class JmsSink {
                 if (dest != null) {
                     outgoing.setJMSDestination(dest);
                 }
-                if (deliveryMode != -1) {
-                    outgoing.setJMSDeliveryMode(deliveryMode);
-                }
                 if (type != null) {
                     outgoing.setJMSType(type);
                 }
-                if (priority != -1) {
-                    producer.setPriority(priority);
-                }
-                long deliveryDelay = metadata.getDeliveryDelay();
-                if (deliveryDelay != -1) {
-                    producer.setDeliveryDelay(deliveryDelay);
-                }
-                long timeToLive = metadata.getTimeToLive();
-                if (timeToLive != -1) {
-                    producer.setTimeToLive(timeToLive);
-                }
-
                 if (properties != null) {
                     if (!(properties instanceof JmsPropertiesBuilder.OutgoingJmsProperties)) {
                         throw ex.illegalStateUnableToMapProperties(properties.getClass().getName());
@@ -222,11 +210,28 @@ class JmsSink {
                 actualDestination = destination;
             }
 
+            configureProducer(producer, metadata);
             outgoingTrace(actualDestination, message, outgoing);
             return dispatch(message, xaMeta, producer, actualDestination, outgoing);
         } catch (JMSException e) {
             return Uni.createFrom().failure(new IllegalStateException(e));
         }
+    }
+
+    /**
+     * JMS {@code send()} overwrites these headers on the message with the producer's values, so they are set on the
+     * producer. The producer is reused across messages, so every send sets all of them (metadata value or channel default).
+     * This is safe only because sends are serialized (transformToUniAndConcatenate).
+     */
+    private void configureProducer(JMSProducer producer, OutgoingJmsMessageMetadata metadata) {
+        int deliveryMode = metadata != null ? metadata.getDeliveryMode() : -1;
+        int priority = metadata != null ? metadata.getPriority() : -1;
+        long deliveryDelay = metadata != null ? metadata.getDeliveryDelay() : -1;
+        long timeToLive = metadata != null ? metadata.getTimeToLive() : -1;
+        producer.setDeliveryMode(deliveryMode != -1 ? deliveryMode : defaultDeliveryMode);
+        producer.setPriority(priority != -1 ? priority : defaultPriority);
+        producer.setDeliveryDelay(deliveryDelay != -1 ? deliveryDelay : defaultDeliveryDelay);
+        producer.setTimeToLive(timeToLive != -1 ? timeToLive : defaultTimeToLive);
     }
 
     private void outgoingTrace(Destination actualDestination, Message<?> message, jakarta.jms.Message payload) {

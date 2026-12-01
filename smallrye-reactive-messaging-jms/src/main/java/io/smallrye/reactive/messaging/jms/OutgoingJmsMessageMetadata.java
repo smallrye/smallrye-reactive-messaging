@@ -1,5 +1,6 @@
 package io.smallrye.reactive.messaging.jms;
 
+import jakarta.jms.DeliveryMode;
 import jakarta.jms.Destination;
 
 public class OutgoingJmsMessageMetadata implements JmsMessageMetadata {
@@ -22,6 +23,18 @@ public class OutgoingJmsMessageMetadata implements JmsMessageMetadata {
     public OutgoingJmsMessageMetadata(String correlationId, Destination replyTo, Destination destination,
             int deliveryMode, String type, int priority, long deliveryDelay, long timeToLive,
             JmsProperties properties) {
+        if (deliveryMode != -1 && deliveryMode != DeliveryMode.PERSISTENT && deliveryMode != DeliveryMode.NON_PERSISTENT) {
+            throw new IllegalArgumentException("Invalid delivery mode: " + deliveryMode);
+        }
+        if (priority < -1 || priority > 9) {
+            throw new IllegalArgumentException("Invalid priority, must be between 0 and 9: " + priority);
+        }
+        if (deliveryDelay < -1) {
+            throw new IllegalArgumentException("Invalid delivery delay: " + deliveryDelay);
+        }
+        if (timeToLive < -1) {
+            throw new IllegalArgumentException("Invalid time to live: " + timeToLive);
+        }
         this.correlationId = correlationId;
         this.replyTo = replyTo;
         this.destination = destination;
@@ -105,6 +118,10 @@ public class OutgoingJmsMessageMetadata implements JmsMessageMetadata {
             return this;
         }
 
+        /**
+         * @param deliveryMode {@link DeliveryMode#PERSISTENT} or {@link DeliveryMode#NON_PERSISTENT},
+         *        {@code -1} to use the channel's {@code delivery-mode}
+         */
         public OutgoingJmsMessageMetadataBuilder withDeliveryMode(int deliveryMode) {
             this.deliveryMode = deliveryMode;
             return this;
@@ -115,16 +132,27 @@ public class OutgoingJmsMessageMetadata implements JmsMessageMetadata {
             return this;
         }
 
+        /**
+         * @param priority the JMS priority, from 0 to 9, {@code -1} to use the channel's {@code priority}
+         */
         public OutgoingJmsMessageMetadataBuilder withPriority(int priority) {
             this.priority = priority;
             return this;
         }
 
+        /**
+         * @param deliveryDelay the delivery delay in milliseconds ({@code 0} means no delay),
+         *        {@code -1} to use the channel's {@code delivery-delay}
+         */
         public OutgoingJmsMessageMetadataBuilder withDeliveryDelay(long deliveryDelay) {
             this.deliveryDelay = deliveryDelay;
             return this;
         }
 
+        /**
+         * @param timeToLive the time to live in milliseconds ({@code 0} means the message never expires),
+         *        {@code -1} to use the channel's {@code ttl}
+         */
         public OutgoingJmsMessageMetadataBuilder withTimeToLive(long timeToLive) {
             this.timeToLive = timeToLive;
             return this;

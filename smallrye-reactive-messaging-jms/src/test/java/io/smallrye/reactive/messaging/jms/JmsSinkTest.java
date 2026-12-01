@@ -284,6 +284,91 @@ public class JmsSinkTest extends JmsTestBase {
 
     }
 
+    @Test
+    public void testPerMessageProducerSettingsDoNotLeak() throws JMSException {
+        MapBasedConfig config = new MapBasedConfig()
+                .with("destination", "queue-one")
+                .with("channel-name", "jms");
+        JmsSink sink = new JmsSink(getResourceHolder(), new JmsConnectorOutgoingConfiguration(config),
+                UnsatisfiedInstance.instance(),
+                jsonMapping,
+                executor);
+        MyJmsClient client = new MyJmsClient(jms.createQueue("queue-one"));
+        subscriber = sink.getSink();
+        subscriber.onSubscribe(new Subscriptions.EmptySubscription());
+
+        OutgoingJmsMessageMetadata metadata = OutgoingJmsMessageMetadata.builder()
+                .withPriority(7)
+                .withTimeToLive(60_000)
+                .withDeliveryDelay(500)
+                .withDeliveryMode(DeliveryMode.NON_PERSISTENT)
+                .build();
+        long sentAt = System.currentTimeMillis();
+        sendAndAwait(client, 1, Message.of("first").addMetadata(metadata));
+        sendAndAwait(client, 2, Message.of("second"));
+        sendAndAwait(client, 3, Message.of("third").addMetadata(OutgoingJmsMessageMetadata.builder().build()));
+
+        jakarta.jms.Message first = client.messages.stream()
+                .filter(m -> "first".equals(body(m))).findFirst().orElseThrow();
+        assertThat(first.getJMSPriority()).isEqualTo(7);
+        assertThat(first.getJMSExpiration()).isGreaterThan(0);
+        assertThat(first.getJMSDeliveryTime()).isGreaterThanOrEqualTo(sentAt + 500);
+        assertThat(first.getJMSDeliveryMode()).isEqualTo(DeliveryMode.NON_PERSISTENT);
+        for (jakarta.jms.Message m : client.messages) {
+            if (m != first) {
+                assertThat(m.getJMSPriority()).isEqualTo(jakarta.jms.Message.DEFAULT_PRIORITY);
+                assertThat(m.getJMSExpiration()).isZero();
+                assertThat(m.getJMSDeliveryMode()).isEqualTo(DeliveryMode.PERSISTENT);
+            }
+        }
+    }
+
+    @Test
+    public void testPerMessageSettingsFallBackToChannelConfiguration() throws JMSException {
+        MapBasedConfig config = new MapBasedConfig()
+                .with("destination", "queue-one")
+                .with("channel-name", "jms")
+                .with("priority", 2);
+        JmsSink sink = new JmsSink(getResourceHolder(), new JmsConnectorOutgoingConfiguration(config),
+                UnsatisfiedInstance.instance(),
+                jsonMapping,
+                executor);
+        MyJmsClient client = new MyJmsClient(jms.createQueue("queue-one"));
+        subscriber = sink.getSink();
+        subscriber.onSubscribe(new Subscriptions.EmptySubscription());
+
+        sendAndAwait(client, 1, Message.of("first").addMetadata(OutgoingJmsMessageMetadata.builder().withPriority(9).build()));
+        sendAndAwait(client, 2, Message.of("second"));
+
+        assertThat(client.messages.get(0).getJMSPriority()).isEqualTo(9);
+        assertThat(client.messages.get(1).getJMSPriority()).isEqualTo(2);
+    }
+
+    @Test
+    public void testInvalidPerMessageSettingsAreRejected() {
+        assertThatThrownBy(() -> OutgoingJmsMessageMetadata.builder().withPriority(10).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OutgoingJmsMessageMetadata.builder().withDeliveryDelay(-2).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OutgoingJmsMessageMetadata.builder().withTimeToLive(-2).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OutgoingJmsMessageMetadata.builder().withDeliveryMode(0).build())
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private void sendAndAwait(MyJmsClient client, int expected, Message<?> message) {
+        subscriber.onNext(message);
+        await().until(() -> client.messages.size() >= expected);
+    }
+
+    private static String body(jakarta.jms.Message m) {
+        try {
+            return m.getBody(String.class);
+        } catch (JMSException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     private class MyJmsClient {
 
         private final List<jakarta.jms.Message> messages = new CopyOnWriteArrayList<>();
