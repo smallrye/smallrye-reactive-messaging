@@ -103,7 +103,7 @@ public class AmqpCreditTest extends AmqpTestBase {
         config.put("tracing-enabled", false);
 
         this.provider = new AmqpConnector();
-        provider.setup(executionHolder);
+        provider.setup(executionHolder, null); // sink only, no failure handlers needed
 
         return provider.getSubscriber(new MapBasedConfig(config));
     }

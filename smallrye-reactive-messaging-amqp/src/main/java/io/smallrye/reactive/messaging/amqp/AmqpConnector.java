@@ -137,10 +137,6 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
      */
     private final Map<String, OutgoingAmqpChannel> outgoingChannels = new ConcurrentHashMap<>();
 
-    void setup(ExecutionHolder executionHolder) {
-        this.executionHolder = executionHolder;
-    }
-
     void setup(ExecutionHolder executionHolder, Instance<AmqpFailureHandler.Factory> failureHandlerFactories) {
         this.executionHolder = executionHolder;
         this.failureHandlerFactories = failureHandlerFactories;

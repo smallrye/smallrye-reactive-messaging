@@ -1,9 +1,11 @@
 package io.smallrye.reactive.messaging.amqp;
 
 import static io.smallrye.reactive.messaging.amqp.ChannelUtils.getClientCapabilities;
+import static io.smallrye.reactive.messaging.amqp.i18n.AMQPExceptions.ex;
 import static io.smallrye.reactive.messaging.amqp.i18n.AMQPLogging.log;
 import static java.time.Duration.ofSeconds;
 
+import java.util.Locale;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -13,11 +15,11 @@ import jakarta.enterprise.inject.Instance;
 import org.eclipse.microprofile.reactive.messaging.Message;
 
 import io.opentelemetry.api.OpenTelemetry;
+import io.smallrye.common.annotation.Identifier;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.operators.multi.processors.BroadcastProcessor;
 import io.smallrye.reactive.messaging.amqp.cbs.CbsTokenManager;
-import io.smallrye.common.annotation.Identifier;
 import io.smallrye.reactive.messaging.amqp.fault.AmqpFailureHandler;
 import io.smallrye.reactive.messaging.amqp.tracing.AmqpOpenTelemetryInstrumenter;
 import io.smallrye.reactive.messaging.providers.helpers.VertxContext;
@@ -160,12 +162,15 @@ public class IncomingAmqpChannel {
             Instance<AmqpFailureHandler.Factory> failureHandlerFactories,
             BiConsumer<String, Throwable> reportFailure) {
         String strategy = config.getFailureStrategy();
-        Instance<AmqpFailureHandler.Factory> instance = failureHandlerFactories
-                .select(Identifier.Literal.of(strategy));
+        Instance<AmqpFailureHandler.Factory> instance = failureHandlerFactories.select(Identifier.Literal.of(strategy));
+        if (!instance.isResolvable()) {
+            // built-in strategies used to be case-insensitive
+            instance = failureHandlerFactories.select(Identifier.Literal.of(strategy.toLowerCase(Locale.ROOT)));
+        }
         if (instance.isResolvable()) {
             return instance.get().create(config, reportFailure);
         }
-        throw new IllegalArgumentException("Unknown failure strategy: " + strategy);
+        throw ex.illegalArgumentUnknownFailureStrategy(strategy);
     }
 
     public Uni<Boolean> isConnected() {

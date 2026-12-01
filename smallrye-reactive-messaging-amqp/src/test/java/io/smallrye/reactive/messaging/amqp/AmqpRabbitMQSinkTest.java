@@ -439,7 +439,7 @@ public class AmqpRabbitMQSinkTest extends RabbitMQBrokerTestBase {
 
     private Flow.Subscriber<? extends Message<?>> getSubscriberBuilder(Map<String, Object> config) {
         this.provider = new AmqpConnector();
-        provider.setup(executionHolder);
+        provider.setup(executionHolder, null); // sink only, no failure handlers needed
         return this.provider.getSubscriber(new MapBasedConfig(config));
     }
 
