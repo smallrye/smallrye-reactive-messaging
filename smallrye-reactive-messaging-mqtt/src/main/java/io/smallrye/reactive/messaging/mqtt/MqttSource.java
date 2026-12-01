@@ -20,6 +20,7 @@ import io.smallrye.reactive.messaging.mqtt.session.MqttClientSessionOptions;
 import io.smallrye.reactive.messaging.mqtt.session.RequestedQoS;
 import io.smallrye.reactive.messaging.providers.helpers.ConfigUtils;
 import io.smallrye.reactive.messaging.providers.helpers.VertxContext;
+import io.vertx.core.Future;
 import io.vertx.core.internal.VertxInternal;
 import io.vertx.mutiny.core.Context;
 import io.vertx.mutiny.core.Vertx;
@@ -34,6 +35,7 @@ public class MqttSource {
 
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean alive = new AtomicBoolean();
+    private final AtomicBoolean consumed = new AtomicBoolean();
     private final Clients.ClientHolder holder;
 
     public MqttSource(Vertx vertx, MqttConnectorIncomingConfiguration config,
@@ -73,27 +75,19 @@ public class MqttSource {
         holder.start().onSuccess(ignore -> started.set(true));
 
         this.source = Multi.createFrom().<MqttPublishMessage> publisher(subscriber -> {
-            // Attach subscriber first — retained messages arrive immediately on subscribe
+            consumed.set(true);
+            // Attach the subscriber before sending SUBSCRIBE: the broker replays retained messages right after the SUBACK
             holder.stream().subscribe(subscriber);
-            // Subscribe to the MQTT topic after the subscriber is attached
-            if (hasV5SubOptions) {
-                holder.getClient()
-                        .subscribe(topic, RequestedQoS.valueOf(qos), noLocal, retainAsPublished,
-                                retainHandling, subscriptionIdentifier)
-                        .onFailure(outcome -> log.info("Subscription failed!"))
-                        .onSuccess(outcome -> {
-                            log.info("Subscription success on topic " + topic + ", Max QoS " + outcome + ".");
-                            alive.set(true);
-                        });
-            } else {
-                holder.getClient()
-                        .subscribe(topic, RequestedQoS.valueOf(qos))
-                        .onFailure(outcome -> log.info("Subscription failed!"))
-                        .onSuccess(outcome -> {
-                            log.info("Subscription success on topic " + topic + ", Max QoS " + outcome + ".");
-                            alive.set(true);
-                        });
-            }
+            Future<Integer> subscription = hasV5SubOptions
+                    ? holder.getClient().subscribe(topic, RequestedQoS.valueOf(qos), noLocal, retainAsPublished,
+                            retainHandling, subscriptionIdentifier)
+                    : holder.getClient().subscribe(topic, RequestedQoS.valueOf(qos));
+            subscription
+                    .onFailure(cause -> log.warnf(cause, "Subscription to topic %s failed", topic))
+                    .onSuccess(outcome -> {
+                        log.info("Subscription success on topic " + topic + ", Max QoS " + outcome + ".");
+                        alive.set(true);
+                    });
         })
                 .select().where(m -> MqttTopicHelper.matches(actualTopicFilter, m.topicName()))
                 .onOverflow().buffer(config.getBufferSize())
@@ -148,7 +142,8 @@ public class MqttSource {
 
     public void isAlive(HealthReportBuilder builder) {
         if (healthEnabled)
-            builder.add(channel, alive.get());
+            // The topic is only subscribed once the channel is consumed; until then, report the connection state
+            builder.add(channel, consumed.get() ? alive.get() : started.get());
     }
 
 }
