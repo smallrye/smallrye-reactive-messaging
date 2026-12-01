@@ -54,6 +54,6 @@ public interface RabbitMQExceptions {
     @Message(id = 19013, value = "Shared connection '%s' has mismatched configuration; ensure all channels using the same shared-connection-name have identical connection settings")
     IllegalStateException illegalStateSharedConnectionConfigMismatch(String sharedConnectionName);
 
-    @Message(id = 19014, value = "Unable to create a channel for `%s`, channel max (%d) reached. Increase `requestedChannelMax` on the connection to open more channels")
+    @Message(id = 19014, value = "Unable to create a channel for '%s', the connection channel max (%d) has been reached. Increase the `requested-channel-max` attribute (the broker's own channel_max may also cap it)")
     IllegalStateException illegalStateUnableToCreateChannelChannelMaxReached(String channelName, int channelMax);
 }
