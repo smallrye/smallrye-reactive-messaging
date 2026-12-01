@@ -447,11 +447,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
             List<Promise<Void>> handlers = this.notifyUnsubscribed.remove(topic);
             if (handlers != null) {
                 for (Promise<Void> handler : handlers) {
-                    if (grantedQoS != null) {
-                        handler.handle(Future.succeededFuture());
-                    } else {
-                        handler.handle(Future.failedFuture("Unable to subscribe"));
-                    }
+                    handler.handle(Future.succeededFuture());
                 }
             }
         }

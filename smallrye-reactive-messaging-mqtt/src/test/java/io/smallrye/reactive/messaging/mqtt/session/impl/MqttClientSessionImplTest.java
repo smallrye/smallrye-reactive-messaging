@@ -14,6 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
@@ -195,8 +197,9 @@ class MqttClientSessionImplTest {
                 .until(() -> session.getState() == SessionState.DISCONNECTED);
     }
 
-    @Test
-    void subscribeUnsubscribeStateTransitions() throws Exception {
+    @ParameterizedTest
+    @EnumSource(RequestedQoS.class)
+    void subscribeUnsubscribeStateTransitions(RequestedQoS qos) throws Exception {
         MqttClientSession session = MqttClientSession.create(vertx.getDelegate(), defaultOptions());
         List<SubscriptionEvent> events = new CopyOnWriteArrayList<>();
         session.subscriptionStateHandler(events::add);
@@ -206,13 +209,13 @@ class MqttClientSessionImplTest {
                 .until(() -> session.getState() == SessionState.CONNECTED);
 
         String topic = "test/unsub/" + System.currentTimeMillis();
-        session.subscribe(topic, RequestedQoS.QOS_0)
+        session.subscribe(topic, qos)
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
 
         await().atMost(10, TimeUnit.SECONDS)
                 .until(() -> session.getSubscriptionState(topic) == SubscriptionState.SUBSCRIBED);
 
-        session.unsubscribe(topic);
+        session.unsubscribe(topic).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
 
         await().atMost(10, TimeUnit.SECONDS)
                 .until(() -> session.getSubscriptionState(topic) == SubscriptionState.UNSUBSCRIBED);
@@ -221,6 +224,17 @@ class MqttClientSessionImplTest {
         assertThat(events.stream().map(SubscriptionEvent::getSubscriptionState))
                 .containsSubsequence(SubscriptionState.SUBSCRIBING, SubscriptionState.SUBSCRIBED,
                         SubscriptionState.UNSUBSCRIBED);
+
+        assertThat(session.getState()).isEqualTo(SessionState.CONNECTED);
+
+        // Unsubscribing again succeeds without another broker request.
+        session.unsubscribe(topic).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        // The same topic can be subscribed and unsubscribed again.
+        assertThat(session.subscribe(topic, qos).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS))
+                .isEqualTo(qos.toInteger());
+        session.unsubscribe(topic).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertThat(session.getSubscriptionState(topic)).isEqualTo(SubscriptionState.UNSUBSCRIBED);
 
         session.stop();
         await().atMost(10, TimeUnit.SECONDS)
