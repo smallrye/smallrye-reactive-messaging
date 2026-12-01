@@ -3,8 +3,10 @@ package io.smallrye.reactive.messaging.amqp;
 import static io.smallrye.reactive.messaging.providers.locals.ContextAwareMessage.captureContextMetadata;
 
 import java.util.ArrayList;
+import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.apache.qpid.proton.amqp.Binary;
@@ -101,7 +103,10 @@ public class AmqpMessage<T> implements ContextAwareMessage<T>, MetadataInjectabl
         // We must switch to the context having created the message.
         // This context is passed when this instance of message is created.
         // It's more a Vert.x AMQP client issue which should ensure calling `accepted` on the right context.
-        java.util.function.Consumer<io.vertx.mutiny.amqp.AmqpMessage> disposition = getMetadata(AmqpAcknowledgement.class)
+        // the metadata passed by derived messages wins over the one attached to this incoming message
+        Consumer<io.vertx.mutiny.amqp.AmqpMessage> disposition = Optional.ofNullable(metadata)
+                .flatMap(m -> m.get(AmqpAcknowledgement.class))
+                .or(() -> getMetadata(AmqpAcknowledgement.class))
                 .map(AmqpAcknowledgement::getDisposition)
                 .orElse(null);
         return VertxContext.runOnContext(context.getDelegate(), f -> {

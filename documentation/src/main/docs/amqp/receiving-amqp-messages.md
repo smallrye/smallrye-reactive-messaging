@@ -170,6 +170,57 @@ strategy is applied. The AMQP connector supports six strategies:
     the next message. Refer to the [modified delivery state
     documentation](http://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-messaging-v1.0-os.html#type-modified)
 
+### Choosing the disposition per message
+
+Every incoming message carries an `AmqpAcknowledgement` metadata.
+Modify it in place, before acking or nacking, to choose the AMQP disposition of that message:
+
+```java
+@Incoming("prices")
+public CompletionStage<Void> consume(AmqpMessage<String> msg) {
+    try {
+        process(msg.getPayload());
+        return msg.ack();
+    } catch (ValidationException e) {
+        // reject this message and continue, even on a `fail` channel
+        msg.getMetadata(AmqpAcknowledgement.class).ifPresent(a -> a.rejected().fatal(false));
+        return msg.nack(e);
+    }
+}
+```
+
+You can also pass a new instance in the nack metadata: `msg.nack(e, Metadata.of(new AmqpAcknowledgement().released()))`.
+
+-   On **ack**, the disposition defaults to `accepted`. Setting another one (for example `released()`)
+    changes the outcome of a successful processing. `fatal` is ignored.
+-   On **nack**, the disposition and `fatal` are resolved independently:
+    each value that is not set comes from the channel `failure-strategy`.
+    For example, on a `fail` channel, `released()` alone releases the message *and* stops the channel;
+    use `released().fatal(false)` to continue. On a `reject` channel, `fatal()` alone rejects the message and stops the channel.
+
+### Custom failure strategies
+
+To provide your own strategy, expose a bean implementing `AmqpFailureHandler.Factory`
+qualified with `@Identifier`, and set `failure-strategy` to that identifier:
+
+```java
+@ApplicationScoped
+@Identifier("my-strategy")
+public class MyFailureStrategy implements AmqpFailureHandler.Factory {
+    @Override
+    public AmqpFailureHandler create(AmqpConnectorIncomingConfiguration config,
+            BiConsumer<String, Throwable> reportFailure) {
+        return new AmqpFailureHandler() {
+            @Override
+            public <V> CompletionStage<Void> handle(AmqpMessage<V> msg, Context context,
+                    Throwable reason, Metadata metadata) {
+                return ConnectionHolder.runOnContext(context, msg, m -> m.released());
+            }
+        };
+    }
+}
+```
+
 ## Configuration Reference
 
 
