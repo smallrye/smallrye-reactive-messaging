@@ -2,12 +2,20 @@ package io.smallrye.reactive.messaging.rabbitmq.internals;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ConnectionFactory;
+
+import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorIncomingConfiguration;
+import io.smallrye.reactive.messaging.test.common.config.MapBasedConfig;
 
 class RabbitMQClientHelperTest {
 
@@ -194,4 +202,41 @@ class RabbitMQClientHelperTest {
                 .hasSize(1);
     }
 
+    // --- establishBindings ---
+
+    @Test
+    void testNoBindingWhenQueueIsNotDeclared() throws IOException {
+        List<String> bindings = new ArrayList<>();
+        RabbitMQClientHelper.establishBindings(recordingChannel(bindings), incomingConfiguration(false));
+        assertThat(bindings).isEmpty();
+    }
+
+    @Test
+    void testBindingWhenQueueIsDeclared() throws IOException {
+        List<String> bindings = new ArrayList<>();
+        RabbitMQClientHelper.establishBindings(recordingChannel(bindings), incomingConfiguration(true));
+        assertThat(bindings).containsExactly("events -> events (#)");
+    }
+
+    private static RabbitMQConnectorIncomingConfiguration incomingConfiguration(boolean queueDeclare) {
+        return new RabbitMQConnectorIncomingConfiguration(new MapBasedConfig()
+                .with("channel-name", "my-channel")
+                .with("exchange.name", "events")
+                .with("queue.name", "events")
+                .with("queue.declare", queueDeclare));
+    }
+
+    /**
+     * A channel that records the queue bindings; any other call fails the test.
+     */
+    private static Channel recordingChannel(List<String> bindings) {
+        return (Channel) Proxy.newProxyInstance(Channel.class.getClassLoader(), new Class<?>[] { Channel.class },
+                (proxy, method, args) -> {
+                    if (method.getName().equals("queueBind")) {
+                        bindings.add(args[0] + " -> " + args[1] + " (" + args[2] + ")");
+                        return null;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
 }
