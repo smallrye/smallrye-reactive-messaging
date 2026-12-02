@@ -58,15 +58,15 @@ public class ConnectionHolderChannelMaxTest {
         assertThatThrownBy(() -> holder.createChannel())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("SRMSG19014: ")
-                .hasMessageContaining("channel max (1) reached")
-                .hasMessageContaining("requestedChannelMax");
+                .hasMessageContaining("channel max (1) has been reached")
+                .hasMessageContaining("requested-channel-max");
     }
 
     @Test
     public void testGetOrCreateSharedChannelReportsChannelMaxReached() {
         assertThatThrownBy(() -> holder.getOrCreateSharedChannel("shared"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("`shared`")
-                .hasMessageContaining("channel max (1) reached");
+                .hasMessageContaining("'shared'")
+                .hasMessageContaining("channel max (1) has been reached");
     }
 }
