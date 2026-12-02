@@ -29,6 +29,7 @@ import io.smallrye.reactive.messaging.mqtt.session.SubscriptionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionOptions;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionState;
 import io.vertx.core.AsyncResult;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
@@ -69,6 +70,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
 
     // holds the actual MQTT client connection
     private MqttClient client;
+    private volatile Context clientContext;
     // an optional reconnect timer
     private Long reconnectTimer;
     // stores the last CONNACK message for v5 properties
@@ -345,6 +347,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
             case DISCONNECTING:
                 break;
             case DISCONNECTED:
+                this.clientContext = null;
                 this.pendingUnsubscribes.clear();
                 this.pendingSubscribes.clear();
                 if (!this.running || this.options.isCleanSession()) {
@@ -496,6 +499,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
         this.reconnectTimer = null;
 
         // create client
+        this.clientContext = Vertx.currentContext();
         this.client = MqttClient.create(this.vertx, this.options);
         this.client.exceptionHandler(this::exceptionCaught);
         this.client.closeHandler(x -> connectionClosed());
@@ -966,6 +970,16 @@ public class MqttClientSessionImpl implements MqttClientSession {
 
     private Future<Integer> doPublish(String topic, Buffer payload, MqttQoS qosLevel, boolean isDup, boolean isRetain,
             MqttProperties properties) {
+        // Register pending publications on the connection context before processing acknowledgements.
+        Context context = this.clientContext;
+        if (context == null) {
+            return Future.failedFuture("Session is not connected");
+        }
+        if (Vertx.currentContext() != context) {
+            Promise<Integer> result = Promise.promise();
+            context.runOnContext(x -> doPublish(topic, payload, qosLevel, isDup, isRetain, properties).onComplete(result));
+            return result.future();
+        }
         if (this.client == null || !this.client.isConnected()) {
             return Future.failedFuture("Session is not connected");
         }
