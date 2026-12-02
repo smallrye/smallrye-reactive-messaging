@@ -17,6 +17,7 @@ import jakarta.inject.Inject;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.IntegerDeserializer;
+import org.apache.kafka.common.serialization.IntegerSerializer;
 import org.eclipse.microprofile.reactive.messaging.Acknowledgment;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -224,6 +225,47 @@ public class ConcurrentProcessorTest extends KafkaCompanionTestBase {
             // Verify all 3 messages are in DLQ
             List<Integer> allDlqMessages = records.stream().map(ConsumerRecord::value).toList();
             assertThat(allDlqMessages).containsExactlyInAnyOrder(3, 6, 9);
+        });
+    }
+
+    @Test
+    public void testConcurrentConsumerWithDLQValueSerializer() {
+        addBeans(ConsumerRecordConverter.class);
+        companion.topics().createAndWait(topic, concurrency);
+
+        String dlqTopic = topic + "-dlq";
+
+        // The value deserializer has no matching "...Serializer" class,
+        // so the DLQ producer can only start if the configured value serializer is used.
+        MapBasedConfig config = kafkaConfig("mp.messaging.incoming.data")
+                .with("group.id", groupId)
+                .with("topic", topic)
+                .with("concurrency", concurrency)
+                .with("failure-strategy", "dead-letter-queue")
+                .with("dead-letter-queue.topic", dlqTopic)
+                .with("dead-letter-queue.value.serializer", IntegerSerializer.class.getName())
+                .with("auto.offset.reset", "earliest")
+                .with("value.deserializer", IntegerPayloadDeserializer.class.getName());
+
+        MyConsumerBeanWithFailures bean = runApplication(config, MyConsumerBeanWithFailures.class);
+
+        waitUntilAllMembersHaveAssignments();
+        produceMessages();
+
+        await().untilAsserted(() -> {
+            assertThat(bean.getResults())
+                    .hasSizeGreaterThanOrEqualTo(10)
+                    .contains(1, 2, 4, 5, 7, 8, 10);
+        });
+
+        await().untilAsserted(() -> {
+            List<Integer> dlqMessages = companion.consumeIntegers()
+                    .fromTopics(dlqTopic, 3)
+                    .awaitCompletion()
+                    .getRecords().stream()
+                    .map(ConsumerRecord::value)
+                    .toList();
+            assertThat(dlqMessages).containsExactlyInAnyOrder(3, 6, 9);
         });
     }
 
@@ -461,6 +503,9 @@ public class ConcurrentProcessorTest extends KafkaCompanionTestBase {
             return 1;
         }
         return Math.min(expected, cpus / 2);
+    }
+
+    public static class IntegerPayloadDeserializer extends IntegerDeserializer {
     }
 
 }
