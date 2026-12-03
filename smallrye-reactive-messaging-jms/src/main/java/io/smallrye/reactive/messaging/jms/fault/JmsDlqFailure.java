@@ -50,7 +50,11 @@ public class JmsDlqFailure implements JmsFailureHandler {
 
             Optional<String> deadLetterQueueDestination = config.getDeadLetterQueueDestination();
             Config connectorConfig = Configs.prefixOverride(config.config(), CHANNEL_DLQ_SUFFIX,
-                    Map.of("destination", c -> deadLetterQueueDestination.orElse("dead-letter-queue-" + config.getChannel())));
+                    Map.of("destination", c -> deadLetterQueueDestination.orElse("dead-letter-queue-" + config.getChannel()),
+                            // a client id can only be set on one connection, so the producer must not reuse the channel's
+                            "client-id", c -> config.getDeadLetterQueueProducerClientId()
+                                    .or(() -> config.getClientId().map(id -> "jms-dead-letter-topic-producer-" + id))
+                                    .orElse(null)));
 
             JmsConnectorOutgoingConfiguration producerConfig = new JmsConnectorOutgoingConfiguration(connectorConfig);
 
