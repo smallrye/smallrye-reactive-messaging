@@ -87,7 +87,7 @@ If a message produced from a JMS message is *nacked*, a failure strategy is appl
 
 - `dead-letter-queue` - the failing message is acknowledged and sent to a JMS *dead letter queue* destination. The processing continues with the next message.
 
-    The dead letter queue destination can be configured using the `dead-letter-queue.destination` attribute. If not specified, it defaults to `dead-letter-queue-$channel`.
+    The dead letter queue destination can be configured using the `dead-letter-queue.destination` attribute. If not specified, it defaults to `dead-letter-queue-$channel`. If the channel sets a `client-id`, the dead letter producer connects with `dead-letter-queue.producer-client-id`, which defaults to `jms-dead-letter-topic-producer-$client-id`, as a client id can be used by only one connection.
     Messages sent to the dead letter queue preserve the original message body and properties. In addition, the following properties are added:
 
     - `dead_letter_exception_class_name` - the fully qualified class name of the exception
