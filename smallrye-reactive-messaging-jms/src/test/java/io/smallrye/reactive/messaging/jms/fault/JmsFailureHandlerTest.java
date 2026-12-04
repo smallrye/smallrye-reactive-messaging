@@ -5,6 +5,7 @@ import static io.smallrye.reactive.messaging.jms.fault.JmsDlqFailure.DEAD_LETTER
 import static io.smallrye.reactive.messaging.jms.fault.JmsDlqFailure.DEAD_LETTER_EXCEPTION_CLASS_NAME;
 import static io.smallrye.reactive.messaging.jms.fault.JmsDlqFailure.DEAD_LETTER_REASON;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.lang.reflect.Method;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.jms.ConnectionFactory;
+import jakarta.jms.InvalidClientIDRuntimeException;
 import jakarta.jms.JMSConsumer;
 import jakarta.jms.JMSContext;
 import jakarta.jms.Queue;
@@ -243,6 +245,55 @@ public class JmsFailureHandlerTest extends JmsTestBase {
         });
 
         assertThat(isAlive()).isTrue();
+    }
+
+    @Test
+    public void testDeadLetterQueueStrategyWithClientId() {
+        String customDlq = destination + "-dlq";
+
+        // A JMS client id identifies a single connection, so the dead-letter producer cannot reuse the channel's one
+        MyReceiverBean bean = runApplication(getDeadLetterQueueWithCustomConfig(destination, customDlq)
+                .with("mp.messaging.incoming.jms.client-id", "my-client"),
+                MyReceiverBean.class);
+
+        produceIntegers();
+
+        await().atMost(2, TimeUnit.MINUTES).until(() -> bean.list().size() >= 10);
+        assertThat(bean.list()).containsExactly(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+
+        ConnectionFactory cf = container.getBeanManager().createInstance().select(ConnectionFactory.class).get();
+        List<jakarta.jms.Message> dlqMessages = consumeMessages(cf, customDlq, EXPECTED_FAILURES);
+        assertThat(dlqMessages).hasSize(EXPECTED_FAILURES);
+        assertClientIdInUse(cf, "jms-dead-letter-topic-producer-my-client");
+
+        assertThat(isAlive()).isTrue();
+    }
+
+    @Test
+    public void testDeadLetterQueueStrategyWithProducerClientId() {
+        String customDlq = destination + "-dlq";
+
+        MyReceiverBean bean = runApplication(getDeadLetterQueueWithCustomConfig(destination, customDlq)
+                .with("mp.messaging.incoming.jms.client-id", "my-client")
+                .with("mp.messaging.incoming.jms.dead-letter-queue.producer-client-id", "my-dlq-client"),
+                MyReceiverBean.class);
+
+        produceIntegers();
+
+        await().atMost(2, TimeUnit.MINUTES).until(() -> bean.list().size() >= 10);
+
+        ConnectionFactory cf = container.getBeanManager().createInstance().select(ConnectionFactory.class).get();
+        assertThat(consumeMessages(cf, customDlq, EXPECTED_FAILURES)).hasSize(EXPECTED_FAILURES);
+        assertClientIdInUse(cf, "my-dlq-client");
+
+        assertThat(isAlive()).isTrue();
+    }
+
+    private void assertClientIdInUse(ConnectionFactory cf, String clientId) {
+        try (JMSContext context = cf.createContext()) {
+            assertThatThrownBy(() -> context.setClientID(clientId))
+                    .isInstanceOf(InvalidClientIDRuntimeException.class);
+        }
     }
 
     private MapBasedConfig getFailConfig(String destination) {
