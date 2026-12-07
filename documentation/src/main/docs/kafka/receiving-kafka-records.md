@@ -385,12 +385,26 @@ namely, `dead-letter-queue.producer-client-id`, `dead-letter-queue.key.serialize
 Delayed retry topics and delays can be configured with following attributes:
 
 - `delayed-retry-topic.topics` :
-The comma-separated list of retry topics, each one suffixed with `_[DELAY_IN_MILLISECONDS]` for indicating the delay time.
+The comma-separated list of retry topics. Without `delayed-retry-topic.delays`, each topic name must end in `_[DELAY_IN_MILLISECONDS]`.
 For example, `my_retry_topic_2000,my_retry_topic_4000,my_retry_topic_10000` will use three topics
 *my_retry_topic_2000*, *my_retry_topic_4000* and *my_retry_topic_10000*, with 2000ms 4000ms and 10000ms respectively.
 
-    If not configured the source channel name is used, with 10, 20 and 50 seconds of delay,
-    ex. for a channel named `source`, retry topics will be `source_retry_10000`, `source_retry_20000`, `source_retry_50000`.
+    If not configured, the source channel name is used. For a channel named `source`, the retry topics are
+    `source_retry_10000`, `source_retry_20000` and `source_retry_50000`, with delays of 10, 20 and 50 seconds by default.
+
+- `delayed-retry-topic.delays` :
+An optional comma-separated list of non-negative integer delays in milliseconds, one per retry topic in the same order.
+The values override any suffix in the topic names. If `delayed-retry-topic.topics` is omitted, specify three delays;
+the generated topic names do not change. If a topic is listed more than once, use the same delay for each occurrence.
+For example:
+
+    ```properties
+    mp.messaging.incoming.orders.failure-strategy=delayed-retry-topic
+    mp.messaging.incoming.orders.delayed-retry-topic.topics=orders-retry-1,orders-retry-2
+    mp.messaging.incoming.orders.delayed-retry-topic.delays=10000,20000
+    ```
+
+    The connector validates the retry delays at startup, whether they come from this property or from topic names.
 
 - `delayed-retry-topic.max-retries` :
 The maximum number of retries before abandoning the retries.

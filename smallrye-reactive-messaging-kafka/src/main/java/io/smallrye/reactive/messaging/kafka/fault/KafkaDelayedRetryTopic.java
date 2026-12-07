@@ -2,6 +2,7 @@ package io.smallrye.reactive.messaging.kafka.fault;
 
 import static io.smallrye.reactive.messaging.kafka.DeserializationFailureHandler.DESERIALIZATION_FAILURE_DLQ;
 import static io.smallrye.reactive.messaging.kafka.fault.KafkaDeadLetterQueue.CHANNEL_DLQ_SUFFIX;
+import static io.smallrye.reactive.messaging.kafka.i18n.KafkaExceptions.ex;
 import static io.smallrye.reactive.messaging.kafka.i18n.KafkaLogging.log;
 import static io.smallrye.reactive.messaging.providers.wiring.Wiring.wireOutgoingConnectorToUpstream;
 import static org.apache.kafka.clients.CommonClientConfigs.CLIENT_ID_CONFIG;
@@ -16,15 +17,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Any;
@@ -126,19 +126,15 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
                 Vertx vertx,
                 KafkaConsumer<?, ?> consumer,
                 BiConsumer<Throwable, Boolean> reportFailure) {
-            String keyDeserializer = (String) consumer.configuration().get(KEY_DESERIALIZER_CLASS_CONFIG);
-            String valueDeserializer = (String) consumer.configuration().get(VALUE_DESERIALIZER_CLASS_CONFIG);
-
-            List<String> retryTopics = config.getDelayedRetryTopicTopics()
-                    .map(topics -> Arrays.stream(topics.split(",")).collect(Collectors.toList()))
-                    .orElseGet(() -> Stream.of(
-                            getRetryTopic(config.getChannel(), 10000),
-                            getRetryTopic(config.getChannel(), 20000),
-                            getRetryTopic(config.getChannel(), 50000)).collect(Collectors.toList()));
+            String channel = config.getChannel();
+            List<String> retryTopics = resolveRetryTopics(channel, config.getDelayedRetryTopicTopics());
+            Map<String, Integer> retryDelays = resolveRetryDelays(channel, retryTopics, config.getDelayedRetryTopicDelays());
             int maxRetries = config.getDelayedRetryTopicMaxRetries().orElse(retryTopics.size());
             long retryTimeout = config.getDelayedRetryTopicTimeout();
             String deadQueueTopic = config.getDeadLetterQueueTopic().orElse(null);
 
+            String keyDeserializer = (String) consumer.configuration().get(KEY_DESERIALIZER_CLASS_CONFIG);
+            String valueDeserializer = (String) consumer.configuration().get(VALUE_DESERIALIZER_CLASS_CONFIG);
             String consumerClientId = (String) consumer.configuration().get(CLIENT_ID_CONFIG);
             String consumerGroupId = (String) consumer.configuration().get(GROUP_ID_CONFIG);
             Config connectorConfig = Configs.prefixOverride(config.config(), CHANNEL_DLQ_SUFFIX,
@@ -153,7 +149,7 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
             Config kafkaConfig = ConfigHelper.retrieveChannelConfiguration(configurations, connectorConfig);
             KafkaConnectorOutgoingConfiguration producerConfig = new KafkaConnectorOutgoingConfiguration(kafkaConfig);
 
-            log.delayedRetryTopic(config.getChannel(), retryTopics, maxRetries, retryTimeout, deadQueueTopic);
+            log.delayedRetryTopic(channel, retryTopics, maxRetries, retryTimeout, deadQueueTopic);
 
             UnicastProcessor<Message<?>> processor = UnicastProcessor.create();
             KafkaSink kafkaSink = new KafkaSink(producerConfig, kafkaCDIEvents, adminClientRegistry,
@@ -177,8 +173,8 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
                     ((VertxInternal) vertx.getDelegate()).createEventLoopContext(),
                     c -> kafkaCDIEvents.consumer().fire(c));
 
-            return new KafkaDelayedRetryTopic(config.getChannel(), vertx, config, retryTopics, maxRetries, retryTimeout,
-                    deadQueueTopic, processor, kafkaSink, retryConsumer);
+            return new KafkaDelayedRetryTopic(channel, vertx, config, retryTopics, retryDelays, maxRetries,
+                    retryTimeout, deadQueueTopic, processor, kafkaSink, retryConsumer);
         }
     }
 
@@ -190,6 +186,7 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
     private final KafkaSink dlqSink;
     private final ReactiveKafkaConsumer consumer;
     private final List<String> retryTopics;
+    private final Map<String, Integer> retryDelays;
     private final int maxRetries;
     private final long retryTimeout;
     private final int maxPollRecords;
@@ -202,12 +199,27 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
             UnicastProcessor<Message<?>> dlqSource,
             KafkaSink dlqSink,
             ReactiveKafkaConsumer consumer) {
+        this(channel, vertx, configuration, retryTopics,
+                resolveRetryDelays(channel, retryTopics, configuration.getDelayedRetryTopicDelays()), maxRetries,
+                retryTimeout, deadQueueTopic, dlqSource, dlqSink, consumer);
+    }
+
+    private KafkaDelayedRetryTopic(String channel, Vertx vertx, KafkaConnectorIncomingConfiguration configuration,
+            List<String> retryTopics,
+            Map<String, Integer> retryDelays,
+            int maxRetries,
+            long retryTimeout,
+            String deadQueueTopic,
+            UnicastProcessor<Message<?>> dlqSource,
+            KafkaSink dlqSink,
+            ReactiveKafkaConsumer consumer) {
         super(vertx, configuration.config()
                 .getOptionalValue(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, Integer.class).orElse(60000));
         this.channel = channel;
         this.vertx = vertx;
         this.configuration = configuration;
-        this.retryTopics = retryTopics;
+        this.retryTopics = List.copyOf(retryTopics);
+        this.retryDelays = retryDelays;
         this.maxRetries = maxRetries;
         this.retryTimeout = retryTimeout;
         this.deadQueueTopic = deadQueueTopic;
@@ -268,8 +280,7 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
         int retryCount = setAndGetRetryHeader(record.getHeaders());
         String topic = getNextTopic(this.retryTopics, this.deadQueueTopic, this.maxRetries, retryCount);
         if (!Objects.equals(topic, this.deadQueueTopic)) {
-            int delayFromTopic = getDelayFromTopic(topic);
-            if (retryWillTimeout(record, retryTimeout, delayFromTopic)) {
+            if (retryWillTimeout(record, retryTimeout, retryDelays.get(topic))) {
                 log.delayedRetryTimeout(channel, retryTimeout, recordToString(record));
                 topic = this.deadQueueTopic;
             }
@@ -323,8 +334,8 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
                 .emitOn(record::runOnMessageContext);
     }
 
-    private boolean retryWillTimeout(IncomingKafkaRecord<?, ?> record, long retryTimeout, int delayFromTopic) {
-        Instant nextRetry = Instant.now().plus(delayFromTopic, ChronoUnit.MILLIS);
+    private boolean retryWillTimeout(IncomingKafkaRecord<?, ?> record, long retryTimeout, int delayMillis) {
+        Instant nextRetry = Instant.now().plus(delayMillis, ChronoUnit.MILLIS);
         Instant firstProcessingTs = getFirstProcessingTimestamp(record);
         return Duration.between(firstProcessingTs, nextRetry).toMillis() > retryTimeout;
     }
@@ -352,8 +363,8 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
         consumer.close();
     }
 
-    private static Duration getDelay(IncomingKafkaRecord<?, ?> retried) {
-        int delay = getDelayFromTopic(retried.getTopic());
+    private Duration getDelay(IncomingKafkaRecord<?, ?> retried) {
+        int delay = retryDelays.get(retried.getTopic());
         return Duration.between(Instant.now(), retried.getTimestamp().plus(delay, ChronoUnit.MILLIS));
     }
 
@@ -397,8 +408,53 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
         setTimestampHeader(record.getHeaders(), DELAYED_RETRY_FIRST_PROCESSING_TIMESTAMP, Instant.now().toEpochMilli());
     }
 
-    private static int getDelayFromTopic(String topicName) {
-        return Integer.parseInt(topicName.substring(topicName.lastIndexOf("_") + 1));
+    static List<String> resolveRetryTopics(String channel, Optional<String> configuredTopics) {
+        return configuredTopics.map(topics -> List.of(topics.split(",")))
+                .orElseGet(() -> List.of(getRetryTopic(channel, 10000), getRetryTopic(channel, 20000),
+                        getRetryTopic(channel, 50000)));
+    }
+
+    // Keep retry order separately: a topic can represent multiple retry steps with the same delay.
+    static Map<String, Integer> resolveRetryDelays(String channel, List<String> topics, Optional<String> configuredDelays) {
+        if (topics.isEmpty() || topics.stream().anyMatch(String::isBlank)) {
+            throw ex.emptyDelayedRetryTopics(channel);
+        }
+        String[] values = configuredDelays.map(delays -> delays.split(",", -1)).orElse(null);
+        if (values != null && values.length != topics.size()) {
+            throw ex.wrongDelayedRetryDelayCount(channel, topics.size(), values.length);
+        }
+
+        Map<String, Integer> delays = new HashMap<>();
+        for (int i = 0; i < topics.size(); i++) {
+            String topic = topics.get(i);
+            int delay = values == null ? getDelayFromTopic(channel, topic) : parseDelay(channel, topic, values[i].trim());
+            Integer previous = delays.putIfAbsent(topic, delay);
+            if (previous != null && previous != delay) {
+                throw ex.conflictingDelayedRetryDelays(channel, topic);
+            }
+        }
+        return Map.copyOf(delays);
+    }
+
+    private static int getDelayFromTopic(String channel, String topic) {
+        try {
+            return Integer.parseInt(topic.substring(topic.lastIndexOf('_') + 1));
+        } catch (NumberFormatException e) {
+            throw ex.invalidDelayedRetryTopic(topic, channel, e);
+        }
+    }
+
+    private static int parseDelay(String channel, String topic, String value) {
+        int delay;
+        try {
+            delay = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw ex.invalidDelayedRetryDelay(value, topic, channel, e);
+        }
+        if (delay < 0) {
+            throw ex.invalidDelayedRetryDelay(value, topic, channel, null);
+        }
+        return delay;
     }
 
     private static String recordToString(IncomingKafkaRecord<?, ?> record) {
