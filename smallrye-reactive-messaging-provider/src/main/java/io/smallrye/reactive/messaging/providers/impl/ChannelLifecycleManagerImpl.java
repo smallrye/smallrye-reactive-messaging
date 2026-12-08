@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -244,7 +243,7 @@ public class ChannelLifecycleManagerImpl implements ChannelLifecycleManager {
         // bounded by the phase timeout.
         return Uni.createFrom().deferred(() -> drainChannel(channel))
                 .emitOn(Infrastructure.getDefaultWorkerPool())
-                .call(() -> Uni.createFrom().completionStage(() -> connector.prepareCloseOutgoing(channel)));
+                .call(() -> connector.prepareCloseOutgoing(channel));
     }
 
     // --- Per-channel close ---
@@ -288,13 +287,12 @@ public class ChannelLifecycleManagerImpl implements ChannelLifecycleManager {
     }
 
     private static Uni<Void> forEachConnectorChannel(List<String> connectorChannels,
-            Function<String, CompletionStage<Void>> hook) {
+            Function<String, Uni<Void>> hook) {
         if (connectorChannels.size() == 1) {
-            String connectorChannel = connectorChannels.get(0);
-            return Uni.createFrom().completionStage(() -> hook.apply(connectorChannel));
+            return Uni.createFrom().deferred(() -> hook.apply(connectorChannels.get(0)));
         }
         List<Uni<Void>> calls = connectorChannels.stream()
-                .map(connectorChannel -> Uni.createFrom().completionStage(() -> hook.apply(connectorChannel)))
+                .map(ch -> Uni.createFrom().<Void> deferred(() -> hook.apply(ch)))
                 .toList();
         return Uni.join().all(calls).andCollectFailures().replaceWithVoid();
     }
@@ -308,7 +306,7 @@ public class ChannelLifecycleManagerImpl implements ChannelLifecycleManager {
         }
 
         closedChannelConnectors.add(connectorName);
-        return Uni.createFrom().completionStage(() -> connector.closeOutgoing(channel))
+        return Uni.createFrom().<Void> deferred(() -> connector.closeOutgoing(channel))
                 // The channel is closed: forget it, so a channel created at runtime can be created again.
                 .invoke(() -> unregisterOutgoing(channel))
                 .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
@@ -434,7 +432,7 @@ public class ChannelLifecycleManagerImpl implements ChannelLifecycleManager {
     private List<Uni<Void>> terminateCalls(Collection<String> usedConnectors) {
         return connectorsToTerminate(usedConnectors, connectorFactories.getInboundConnectors(),
                 connectorFactories.getOutboundConnectors()).stream()
-                .map(c -> Uni.createFrom().completionStage(c::terminate)
+                .map(c -> Uni.createFrom().<Void> deferred(c::terminate)
                         .runSubscriptionOn(Infrastructure.getDefaultWorkerPool()))
                 .toList();
     }

@@ -115,7 +115,9 @@ public class RabbitMQRequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req>
             }
         }
         // No more requests: close the reply consumer, and release its connection.
-        connector.closeIncoming(replyChannel);
+        connector.closeIncoming(replyChannel).subscribe().with(v -> {
+        }, f -> {
+        });
     }
 
     @Override

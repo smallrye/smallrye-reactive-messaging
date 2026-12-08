@@ -5,8 +5,6 @@ import static io.smallrye.reactive.messaging.camel.i18n.CamelExceptions.ex;
 import static io.smallrye.reactive.messaging.camel.i18n.CamelLogging.log;
 
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 
@@ -28,6 +26,7 @@ import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 import org.reactivestreams.Subscriber;
 
 import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
@@ -135,25 +134,25 @@ public class CamelConnector implements InboundConnector, OutboundConnector {
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         cancel(incomingSubscriptions.remove(channel));
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         // With a graceful shutdown the stream has already completed; otherwise stop requesting messages.
         cancel(outgoingSubscriptions.remove(channel));
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         incomingSubscriptions.values().forEach(CamelConnector::cancel);
         outgoingSubscriptions.values().forEach(CamelConnector::cancel);
         incomingSubscriptions.clear();
         outgoingSubscriptions.clear();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     private static void cancel(Flow.Subscription subscription) {

@@ -296,27 +296,27 @@ class GracefulShutdownPipelineTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> prepareCloseIncoming(String channel) {
+        public Uni<Void> prepareCloseIncoming(String channel) {
             PREPARED_IN.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> prepareCloseOutgoing(String channel) {
+        public Uni<Void> prepareCloseOutgoing(String channel) {
             PREPARED_OUT.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> closeIncoming(String channel) {
+        public Uni<Void> closeIncoming(String channel) {
             CLOSED_IN.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> closeOutgoing(String channel) {
+        public Uni<Void> closeOutgoing(String channel) {
             CLOSED_OUT.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 

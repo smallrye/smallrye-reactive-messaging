@@ -4,8 +4,6 @@ import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Dire
 import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction.INCOMING_AND_OUTGOING;
 
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow.Publisher;
 import java.util.concurrent.Flow.Subscriber;
@@ -21,6 +19,7 @@ import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
 import io.opentelemetry.api.OpenTelemetry;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
 import io.smallrye.reactive.messaging.connector.OutboundConnector;
@@ -99,32 +98,32 @@ public class SqsConnector implements InboundConnector, OutboundConnector, Health
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         SqsInboundChannel inbound = inboundChannels.remove(channel);
         if (inbound != null) {
             // Stops polling: the stream completes after the current receive request.
             inbound.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         SqsOutboundChannel outbound = outboundChannels.remove(channel);
         if (outbound != null) {
             outbound.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         // The channels not closed one by one; the SQS clients are closed by the SqsManager.
         inboundChannels.values().forEach(SqsInboundChannel::close);
         outboundChannels.values().forEach(SqsOutboundChannel::close);
         inboundChannels.clear();
         outboundChannels.clear();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override

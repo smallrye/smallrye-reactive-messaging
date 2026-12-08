@@ -80,25 +80,25 @@ public class PubSubConnector implements InboundConnector, OutboundConnector {
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(final String channel) {
+    public Uni<Void> closeIncoming(final String channel) {
         final IncomingChannel incoming = incomingChannels.remove(channel);
         if (incoming != null) {
             incoming.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(final String channel) {
+    public Uni<Void> closeOutgoing(final String channel) {
         final PubSubConfig config = outgoingConfigs.remove(channel);
         if (config != null && !outgoingConfigs.containsValue(config)) {
             pubSubManager.releasePublisher(config);
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         // The channels not closed one by one; the remaining clients are shut down by the PubSubManager.
         incomingChannels.values().forEach(IncomingChannel::close);
         incomingChannels.clear();
@@ -109,7 +109,7 @@ public class PubSubConnector implements InboundConnector, OutboundConnector {
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     /**

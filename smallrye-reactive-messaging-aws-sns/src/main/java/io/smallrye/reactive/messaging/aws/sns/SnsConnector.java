@@ -3,8 +3,6 @@ package io.smallrye.reactive.messaging.aws.sns;
 import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction.OUTGOING;
 
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 
@@ -17,6 +15,7 @@ import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.OutboundConnector;
 import io.smallrye.reactive.messaging.health.HealthReport;
@@ -74,20 +73,20 @@ public class SnsConnector implements OutboundConnector, HealthReporter {
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         SnsOutboundChannel outbound = outboundChannels.remove(channel);
         if (outbound != null) {
             outbound.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         // The channels not closed one by one; the SNS clients are closed by the SnsManager.
         outboundChannels.values().forEach(SnsOutboundChannel::close);
         outboundChannels.clear();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override

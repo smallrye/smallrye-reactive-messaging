@@ -9,8 +9,6 @@ import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Dire
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
@@ -193,7 +191,7 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         IncomingAmqpChannel incoming = incomingChannels.remove(channel);
         if (incoming != null) {
             incoming.close();
@@ -202,7 +200,7 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         OutgoingAmqpChannel outgoing = outgoingChannels.remove(channel);
         if (outgoing != null) {
             outgoing.close();
@@ -210,10 +208,10 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
         return releaseClient(channel);
     }
 
-    private CompletionStage<Void> releaseClient(String channel) {
+    private Uni<Void> releaseClient(String channel) {
         String fingerprint = channelFingerprints.remove(channel);
         if (fingerprint == null) {
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
         AtomicReference<AmqpClient> toClose = new AtomicReference<>();
         clients.compute(fingerprint, (key, holder) -> {
@@ -230,13 +228,13 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
         });
         AmqpClient clientToClose = toClose.get();
         if (clientToClose != null) {
-            return clientToClose.close().subscribeAsCompletionStage();
+            return clientToClose.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         outgoingChannels.values().forEach(OutgoingAmqpChannel::close);
         incomingChannels.values().forEach(IncomingAmqpChannel::close);
         clients.values().forEach(AmqpClientHolder::closeConnectionHolder);
@@ -248,12 +246,11 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
         channelFingerprints.clear();
         containerIdFingerprints.clear();
         if (list.isEmpty()) {
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
         return Uni.combine().all().unis(list)
                 .collectFailures()
-                .discardItems()
-                .subscribeAsCompletionStage();
+                .discardItems();
     }
 
     public Vertx getVertx() {
@@ -336,7 +333,9 @@ public class AmqpConnector implements InboundConnector, OutboundConnector, Healt
 
     public void reportFailure(String channel, Throwable reason) {
         log.failureReported(channel, reason);
-        terminate();
+        terminate().subscribe().with(v -> {
+        }, f -> {
+        });
     }
 
     public String getIncomingAddress(String channel) {

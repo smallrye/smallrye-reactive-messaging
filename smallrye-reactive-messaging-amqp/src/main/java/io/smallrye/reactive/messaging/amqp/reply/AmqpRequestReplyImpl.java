@@ -113,7 +113,9 @@ public class AmqpRequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req>
             }
         }
         // No more requests: close the reply consumer, and release its client.
-        connector.closeIncoming(replyChannel);
+        connector.closeIncoming(replyChannel).subscribe().with(v -> {
+        }, f -> {
+        });
     }
 
     @Override

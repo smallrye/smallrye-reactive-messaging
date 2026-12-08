@@ -8,8 +8,6 @@ import static io.smallrye.reactive.messaging.kafka.i18n.KafkaLogging.log;
 import static io.smallrye.reactive.messaging.kafka.impl.RebalanceListeners.findMatchingListener;
 
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -430,10 +428,10 @@ public class KafkaSource<K, V> {
         return batchStream;
     }
 
-    public CompletionStage<Void> preShutdown() {
+    public Uni<Void> preShutdown() {
         // Called by the connector's prepareCloseIncoming and again by closeQuietly: terminate the handlers only once.
         if (!preShutdownDone.compareAndSet(false, true)) {
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
         // Separately: a failed final commit must not leave the failure handler, and its producer or consumer, open.
         try {
@@ -446,10 +444,10 @@ public class KafkaSource<K, V> {
         } catch (Throwable e) {
             log.exceptionOnClose(e);
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
-    public CompletionStage<Void> shutdownSource() {
+    public void shutdownSource() {
         try {
             this.client.close();
         } catch (Throwable e) {
@@ -458,7 +456,6 @@ public class KafkaSource<K, V> {
         if (health != null) {
             health.close();
         }
-        return CompletableFuture.completedStage(null);
     }
 
     public void closeQuietly() {

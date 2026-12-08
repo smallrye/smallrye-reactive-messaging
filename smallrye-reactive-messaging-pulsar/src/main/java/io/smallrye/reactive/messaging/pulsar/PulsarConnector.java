@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
@@ -186,7 +185,7 @@ public class PulsarConnector implements InboundConnector, OutboundConnector, Hea
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         PulsarIncomingChannel<?> incoming = incomingChannels.remove(channel);
         if (incoming != null) {
             return closeThenRelease(channel, incoming::closeAsync);
@@ -195,7 +194,7 @@ public class PulsarConnector implements InboundConnector, OutboundConnector, Hea
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         PulsarOutgoingChannel<?> outgoing = outgoingChannels.remove(channel);
         if (outgoing != null) {
             return closeThenRelease(channel, outgoing::closeAsync);
@@ -207,16 +206,15 @@ public class PulsarConnector implements InboundConnector, OutboundConnector, Hea
      * Closes the channel, then releases its shared client, even if the close failed: the channel is gone either way.
      * The close failure is still reported.
      */
-    private CompletionStage<Void> closeThenRelease(String channel, Supplier<CompletionStage<Void>> close) {
+    private Uni<Void> closeThenRelease(String channel, Supplier<CompletableFuture<Void>> close) {
         return Uni.createFrom().completionStage(close)
-                .onTermination().call(() -> Uni.createFrom().completionStage(() -> releaseClient(channel)))
-                .subscribeAsCompletionStage();
+                .onTermination().call(() -> releaseClient(channel));
     }
 
-    private CompletableFuture<Void> releaseClient(String channel) {
+    private Uni<Void> releaseClient(String channel) {
         String hash = channelHashes.remove(channel);
         if (hash == null) {
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
         AtomicReference<PulsarClient> toClose = new AtomicReference<>();
         clients.compute(hash, (key, entry) -> {
@@ -231,37 +229,35 @@ public class PulsarConnector implements InboundConnector, OutboundConnector, Hea
         });
         PulsarClient toCloseClient = toClose.get();
         if (toCloseClient != null) {
-            return toClose.get().closeAsync();
+            return Uni.createFrom().completionStage(toCloseClient::closeAsync);
         }
-        return CompletableFuture.completedFuture(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
-        List<CompletableFuture<Void>> futures = new ArrayList<>();
+    public Uni<Void> terminate() {
+        List<Uni<Void>> unis = new ArrayList<>();
         for (PulsarIncomingChannel<?> c : incomingChannels.values()) {
-            futures.add(c.closeAsync());
+            unis.add(Uni.createFrom().completionStage(c::closeAsync));
         }
         for (PulsarOutgoingChannel<?> c : outgoingChannels.values()) {
-            futures.add(c.closeAsync());
+            unis.add(Uni.createFrom().completionStage(c::closeAsync));
         }
         for (PulsarClientEntry entry : clients.values()) {
-            futures.add(entry.client.closeAsync());
+            unis.add(Uni.createFrom().completionStage(entry.client::closeAsync));
         }
         incomingChannels.clear();
         outgoingChannels.clear();
         clients.clear();
         channelHashes.clear();
-        if (futures.isEmpty()) {
+        if (unis.isEmpty()) {
             closeSharedResources();
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
-        // The clients use the shared event loop and timer: close them once the consumers, producers and clients are.
-        return Uni.combine().all().unis(futures.stream().map(Uni.createFrom()::completionStage).toList())
+        return Uni.combine().all().unis(unis)
                 .collectFailures()
                 .discardItems()
-                .onTermination().invoke(this::closeSharedResources)
-                .subscribeAsCompletionStage();
+                .onTermination().invoke(this::closeSharedResources);
     }
 
     private void closeSharedResources() {

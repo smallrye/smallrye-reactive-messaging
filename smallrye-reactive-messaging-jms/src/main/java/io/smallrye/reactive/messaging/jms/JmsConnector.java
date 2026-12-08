@@ -9,8 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -41,6 +39,7 @@ import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
 import io.opentelemetry.api.OpenTelemetry;
 import io.smallrye.common.annotation.Identifier;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.subscription.DemandPauser;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction;
@@ -177,7 +176,7 @@ public class JmsConnector implements InboundConnector, OutboundConnector {
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         JmsSource source = sources.remove(channel);
         if (source != null) {
             // Completes the channel's stream and stops its poller.
@@ -187,20 +186,20 @@ public class JmsConnector implements InboundConnector, OutboundConnector {
         if (holder != null) {
             holder.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         JmsResourceHolder<?> holder = outgoingContexts.remove(channel);
         if (holder != null) {
             holder.close();
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         // The channels not closed one by one, then the shared parent contexts and the executor.
         sources.values().forEach(JmsSource::close);
         sources.clear();
@@ -211,7 +210,7 @@ public class JmsConnector implements InboundConnector, OutboundConnector {
         parentContexts.forEach(ParentContextHolder::close);
         parentContexts.clear();
         this.executor.shutdown();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     /**

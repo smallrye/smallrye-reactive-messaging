@@ -5,8 +5,6 @@ import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Dire
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 
@@ -20,6 +18,7 @@ import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ClientCustomizer;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
@@ -163,36 +162,42 @@ public class MqttConnector implements InboundConnector, OutboundConnector, Healt
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         MqttSource source = sources.remove(channel);
         if (source == null) {
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
-        return source.close().toCompletionStage();
+        return Uni.createFrom().completionStage(source.close().toCompletionStage());
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         MqttSink sink = sinks.remove(channel);
         if (sink == null) {
-            return CompletableFuture.completedStage(null);
+            return Uni.createFrom().voidItem();
         }
-        return sink.close().toCompletionStage();
+        return Uni.createFrom().completionStage(sink.close().toCompletionStage());
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         // Close the channels not closed one by one, then stop the clients still left.
-        List<CompletableFuture<Void>> closing = new ArrayList<>();
-        sources.values().forEach(source -> closing.add(source.close().toCompletionStage().toCompletableFuture()));
-        sinks.values().forEach(sink -> closing.add(sink.close().toCompletionStage().toCompletableFuture()));
+        List<Uni<Void>> closing = new ArrayList<>();
+        sources.values().forEach(source -> closing.add(Uni.createFrom().completionStage(source.close().toCompletionStage())));
+        sinks.values().forEach(sink -> closing.add(Uni.createFrom().completionStage(sink.close().toCompletionStage())));
         sources.clear();
         sinks.clear();
+        if (closing.isEmpty()) {
+            return Uni.createFrom().completionStage(Clients.stopAll().toCompletionStage())
+                    .onFailure().recoverWithNull()
+                    .replaceWithVoid();
+        }
         // Completed once the clients are stopped, so that nothing still uses them afterwards.
-        return CompletableFuture.allOf(closing.toArray(CompletableFuture[]::new))
-                .handle((ignored, failure) -> null)
-                .thenCompose(ignored -> Clients.stopAll().toCompletionStage())
-                .handle((ignored, failure) -> null);
+        return Uni.join().all(closing).andCollectFailures()
+                .onFailure().recoverWithNull()
+                .chain(() -> Uni.createFrom().completionStage(Clients.stopAll().toCompletionStage()))
+                .onFailure().recoverWithNull()
+                .replaceWithVoid();
     }
 
 }

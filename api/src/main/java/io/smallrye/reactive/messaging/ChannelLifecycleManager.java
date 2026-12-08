@@ -36,9 +36,7 @@ public interface ChannelLifecycleManager {
      * may still be flowing through the processing chain to outgoing channels via ack chaining.
      * <p>
      * This method runs at most once: later calls return immediately, even while the first call is still running.
-     * Blocking, with a timeout derived from the longest channel drain timeout, configurable with the
-     * {@code smallrye.messaging.graceful-shutdown.phase-timeout} property (milliseconds).
-     * It waits for {@link #prepareCloseIncomingAsync()}, and must not be called from a thread that cannot block.
+     * Blocking: waits for {@link #prepareCloseIncomingAsync()}, and must not be called from a thread that cannot block.
      */
     default void prepareCloseIncoming() {
         prepareCloseIncomingAsync().await().indefinitely();
@@ -65,9 +63,7 @@ public interface ChannelLifecycleManager {
      * arrive via emitters while draining.
      * <p>
      * This method runs at most once: later calls return immediately, even while the first call is still running.
-     * Blocking, with a timeout derived from the longest channel drain timeout, configurable with the
-     * {@code smallrye.messaging.graceful-shutdown.phase-timeout} property (milliseconds).
-     * It waits for {@link #prepareCloseOutgoingAsync()}, and must not be called from a thread that cannot block.
+     * Blocking: waits for {@link #prepareCloseOutgoingAsync()}, and must not be called from a thread that cannot block.
      */
     default void prepareCloseOutgoing() {
         prepareCloseOutgoingAsync().await().indefinitely();
@@ -89,10 +85,7 @@ public interface ChannelLifecycleManager {
      * have completed, typically during ordered container teardown.
      * <p>
      * This method runs at most once: later calls return immediately, even while the first call is still running.
-     * Blocking, with a timeout derived from the longest channel drain timeout, configurable with the
-     * {@code smallrye.messaging.graceful-shutdown.phase-timeout} property (milliseconds), for each of its steps:
-     * closing the incoming channels, closing the outgoing channels, and terminating the connectors.
-     * It waits for {@link #closeAsync()}, and must not be called from a thread that cannot block.
+     * Blocking: waits for {@link #closeAsync()}, and must not be called from a thread that cannot block.
      */
     default void close() {
         closeAsync().await().indefinitely();

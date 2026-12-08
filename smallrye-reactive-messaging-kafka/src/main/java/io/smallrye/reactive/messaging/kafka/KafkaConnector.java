@@ -4,8 +4,6 @@ import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Dire
 import static io.smallrye.reactive.messaging.kafka.i18n.KafkaLogging.log;
 
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
@@ -27,6 +25,7 @@ import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.Tracer;
 import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ClientCustomizer;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction;
@@ -201,54 +200,48 @@ public class KafkaConnector implements InboundConnector, OutboundConnector, Heal
     private Vertx vertx;
 
     @Override
-    public CompletionStage<Void> prepareCloseIncoming(String channel) {
+    public Uni<Void> prepareCloseIncoming(String channel) {
         // A channel has one source per partition (`partitions` attribute): prepare all of them.
-        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        List<Uni<Void>> unis = new ArrayList<>();
         List<KafkaSource<?, ?>> channelSources = sources.get(channel);
         if (channelSources != null) {
-            channelSources.forEach(source -> futures.add(source.preShutdown().toCompletableFuture()));
+            channelSources.forEach(source -> unis.add(source.preShutdown()));
         }
         List<KafkaShareGroupSource<?, ?>> channelShareSources = shareGroupSources.get(channel);
         if (channelShareSources != null) {
-            channelShareSources.forEach(source -> futures.add(source.preShutdown().toCompletableFuture()));
+            channelShareSources.forEach(source -> unis.add(source.preShutdown()));
         }
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        if (unis.isEmpty()) {
+            return Uni.createFrom().voidItem();
+        }
+        return Uni.join().all(unis).andCollectFailures().replaceWithVoid();
     }
 
     @Override
-    public CompletionStage<Void> prepareCloseOutgoing(String channel) {
-        KafkaSink sink = sinks.get(channel);
-        if (sink != null) {
-            return sink.preShutdown();
-        }
-        return CompletableFuture.completedFuture(null);
-    }
-
-    @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         List<KafkaSource<?, ?>> removed = sources.remove(channel);
         if (removed != null) {
             removed.forEach(KafkaSource::closeQuietly);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
         List<KafkaShareGroupSource<?, ?>> removedShare = shareGroupSources.remove(channel);
         if (removedShare != null) {
             removedShare.forEach(KafkaShareGroupSource::closeQuietly);
         }
-        return CompletableFuture.completedFuture(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         KafkaSink removed = sinks.remove(channel);
         if (removed != null) {
             removed.closeQuietly();
         }
-        return CompletableFuture.completedFuture(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         sources.values().forEach(list -> list.forEach(KafkaSource::closeQuietly));
         shareGroupSources.values().forEach(list -> list.forEach(KafkaShareGroupSource::closeQuietly));
         sinks.values().forEach(KafkaSink::closeQuietly);
@@ -257,7 +250,7 @@ public class KafkaConnector implements InboundConnector, OutboundConnector, Heal
         sinks.clear();
         adminClientRegistry.close();
         TopicPartitions.clearCache();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @PostConstruct

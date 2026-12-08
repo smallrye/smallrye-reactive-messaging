@@ -1,7 +1,7 @@
 package io.smallrye.reactive.messaging.connector;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
+import io.smallrye.common.annotation.Experimental;
+import io.smallrye.mutiny.Uni;
 
 /**
  * Lifecycle hooks for connectors, called per-channel during close.
@@ -27,6 +27,7 @@ import java.util.concurrent.CompletionStage;
  * channels (e.g. in a {@code ConcurrentHashMap}) and remove them during per-channel close, so that
  * {@code terminate()} only cleans up channels that were not already closed individually.
  */
+@Experimental("SmallRye only feature")
 public interface ConnectorLifecycle {
 
     /**
@@ -34,10 +35,10 @@ public interface ConnectorLifecycle {
      * Use this to perform connector-specific cleanup such as flushing commits or completing handlers.
      *
      * @param channel the channel name
-     * @return a {@link CompletionStage} completed when prepare-close is done
+     * @return a {@link Uni} completed when prepare-close is done
      */
-    default CompletionStage<Void> prepareCloseIncoming(String channel) {
-        return CompletableFuture.completedStage(null);
+    default Uni<Void> prepareCloseIncoming(String channel) {
+        return Uni.createFrom().voidItem();
     }
 
     /**
@@ -45,10 +46,10 @@ public interface ConnectorLifecycle {
      * Use this to perform connector-specific cleanup such as flushing pending sends.
      *
      * @param channel the channel name
-     * @return a {@link CompletionStage} completed when prepare-close is done
+     * @return a {@link Uni} completed when prepare-close is done
      */
-    default CompletionStage<Void> prepareCloseOutgoing(String channel) {
-        return CompletableFuture.completedStage(null);
+    default Uni<Void> prepareCloseOutgoing(String channel) {
+        return Uni.createFrom().voidItem();
     }
 
     /**
@@ -56,10 +57,10 @@ public interface ConnectorLifecycle {
      * Use this to close the transport client.
      *
      * @param channel the channel name
-     * @return a {@link CompletionStage} completed when the channel is closed
+     * @return a {@link Uni} completed when the channel is closed
      */
-    default CompletionStage<Void> closeIncoming(String channel) {
-        return CompletableFuture.completedStage(null);
+    default Uni<Void> closeIncoming(String channel) {
+        return Uni.createFrom().voidItem();
     }
 
     /**
@@ -67,19 +68,19 @@ public interface ConnectorLifecycle {
      * Use this to close the transport client.
      *
      * @param channel the channel name
-     * @return a {@link CompletionStage} completed when the channel is closed
+     * @return a {@link Uni} completed when the channel is closed
      */
-    default CompletionStage<Void> closeOutgoing(String channel) {
-        return CompletableFuture.completedStage(null);
+    default Uni<Void> closeOutgoing(String channel) {
+        return Uni.createFrom().voidItem();
     }
 
     /**
      * Called once after all channels for this connector have been closed.
      * Use this to clean up connector-wide resources such as admin clients, caches, or shared connections.
      *
-     * @return a {@link CompletionStage} completed when connector-wide cleanup is done
+     * @return a {@link Uni} completed when connector-wide cleanup is done
      */
-    default CompletionStage<Void> terminate() {
-        return CompletableFuture.completedStage(null);
+    default Uni<Void> terminate() {
+        return Uni.createFrom().voidItem();
     }
 }

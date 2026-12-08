@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ChannelLifecycleManager;
 import io.smallrye.reactive.messaging.ChannelRegistry;
 import io.smallrye.reactive.messaging.PausableChannel;
@@ -126,15 +127,15 @@ class GracefulShutdownConcurrencyTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> prepareCloseIncoming(String channel) {
+        public Uni<Void> prepareCloseIncoming(String channel) {
             PREPARED.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> closeIncoming(String channel) {
+        public Uni<Void> closeIncoming(String channel) {
             CLOSED.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 

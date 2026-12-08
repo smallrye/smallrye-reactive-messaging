@@ -6,8 +6,6 @@ import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Dire
 import static io.smallrye.reactive.messaging.rabbitmq.i18n.RabbitMQExceptions.ex;
 
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,6 +23,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.impl.CredentialsProvider;
 
 import io.opentelemetry.api.OpenTelemetry;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ClientCustomizer;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
@@ -246,7 +245,7 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
     }
 
     @Override
-    public CompletionStage<Void> closeIncoming(String channel) {
+    public Uni<Void> closeIncoming(String channel) {
         IncomingRabbitMQChannel incoming = incomingChannels.remove(channel);
         try {
             if (incoming != null) {
@@ -255,11 +254,11 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
         } finally {
             releaseConnection(channel);
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> closeOutgoing(String channel) {
+    public Uni<Void> closeOutgoing(String channel) {
         OutgoingRabbitMQChannel outgoing = outgoingChannels.remove(channel);
         try {
             if (outgoing != null) {
@@ -268,11 +267,11 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
         } finally {
             releaseConnection(channel);
         }
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     @Override
-    public CompletionStage<Void> terminate() {
+    public Uni<Void> terminate() {
         for (IncomingRabbitMQChannel incoming : incomingChannels.values()) {
             try {
                 incoming.cancel();
@@ -293,7 +292,7 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
         connections.clear();
         channelFingerprints.clear();
         connectionFingerprints.clear();
-        return CompletableFuture.completedStage(null);
+        return Uni.createFrom().voidItem();
     }
 
     public ConnectionHolder getOrCreateConnectionHolder(RabbitMQConnectorCommonConfiguration config) {

@@ -6,8 +6,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -26,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.AssertSubscriber;
 import io.smallrye.reactive.messaging.ChannelFactory;
 import io.smallrye.reactive.messaging.ChannelLifecycleManager;
@@ -188,9 +187,9 @@ class ConnectorTerminationTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             TERMINATED.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 
@@ -212,9 +211,9 @@ class ConnectorTerminationTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             TERMINATED.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 
@@ -241,9 +240,9 @@ class ConnectorTerminationTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             TERMINATED.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 
@@ -265,9 +264,9 @@ class ConnectorTerminationTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             TERMINATED.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 

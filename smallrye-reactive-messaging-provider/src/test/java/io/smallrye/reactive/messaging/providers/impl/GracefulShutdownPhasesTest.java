@@ -314,21 +314,21 @@ class GracefulShutdownPhasesTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> prepareCloseIncoming(String channel) {
+        public Uni<Void> prepareCloseIncoming(String channel) {
             COUNTERS.prepared.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> closeIncoming(String channel) {
+        public Uni<Void> closeIncoming(String channel) {
             COUNTERS.closed.add(channel);
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             COUNTERS.terminated.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 
@@ -350,27 +350,27 @@ class GracefulShutdownPhasesTest extends WeldTestBaseWithoutTails {
         }
 
         @Override
-        public CompletionStage<Void> prepareCloseIncoming(String channel) {
+        public Uni<Void> prepareCloseIncoming(String channel) {
             COUNTERS.prepared.add(channel);
             if (FAIL_PREPARE) {
-                return CompletableFuture.failedFuture(new IllegalStateException("prepare failed"));
+                return Uni.createFrom().failure(new IllegalStateException("prepare failed"));
             }
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> closeIncoming(String channel) {
+        public Uni<Void> closeIncoming(String channel) {
             COUNTERS.closed.add(channel);
             if (FAIL_CLOSE) {
                 throw new IllegalStateException("close failed");
             }
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
 
         @Override
-        public CompletionStage<Void> terminate() {
+        public Uni<Void> terminate() {
             COUNTERS.terminated.incrementAndGet();
-            return CompletableFuture.completedFuture(null);
+            return Uni.createFrom().voidItem();
         }
     }
 

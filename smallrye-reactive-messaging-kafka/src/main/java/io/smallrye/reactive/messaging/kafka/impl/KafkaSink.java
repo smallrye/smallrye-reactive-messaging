@@ -6,8 +6,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -384,11 +382,7 @@ public class KafkaSink {
         // If health is disabled, do not add anything to the builder.
     }
 
-    public CompletionStage<Void> preShutdown() {
-        return CompletableFuture.completedStage(null);
-    }
-
-    public CompletionStage<Void> shutdownSink() {
+    public void closeQuietly() {
         if (processor != null) {
             processor.cancel();
         }
@@ -400,12 +394,6 @@ public class KafkaSink {
         if (health != null) {
             health.close();
         }
-        return CompletableFuture.completedStage(null);
-    }
-
-    public void closeQuietly() {
-        preShutdown();
-        shutdownSink();
     }
 
     public String getChannel() {
