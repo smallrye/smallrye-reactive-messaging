@@ -22,6 +22,7 @@ public class ConfigurationCleaner {
             "client-id-prefix",
             "lazy-client",
             "delayed-retry-topic.topics",
+            "delayed-retry-topic.delays",
             "delayed-retry-topic.max-retries",
             "delayed-retry-topic.timeout",
             "assign-seek");
