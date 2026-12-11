@@ -1,6 +1,7 @@
 package io.smallrye.reactive.messaging.inject;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import org.junit.jupiter.api.Test;
@@ -87,11 +88,9 @@ public class ChannelInjectionTest extends WeldTestBaseWithoutTails {
     public void testNonExistentChannel() {
         addBeanClass(SourceBean.class);
         BeanInjectedNonExistentChannel bean = installInitializeAndGet(BeanInjectedNonExistentChannel.class, false);
-        try {
-            bean.getChannel().collect().first().await().indefinitely();
-        } catch (IllegalStateException e) {
-            assertThat(e).hasMessageContaining("SRMSG00018");
-        }
+        assertThatThrownBy(() -> bean.getChannel().collect().first().await().indefinitely())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SRMSG00018");
     }
 
     @Test
