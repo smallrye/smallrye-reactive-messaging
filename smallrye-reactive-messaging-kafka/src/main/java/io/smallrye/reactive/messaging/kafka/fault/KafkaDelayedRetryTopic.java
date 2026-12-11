@@ -58,7 +58,7 @@ import io.smallrye.reactive.messaging.kafka.KafkaConsumer;
 import io.smallrye.reactive.messaging.kafka.SerializationFailureHandler;
 import io.smallrye.reactive.messaging.kafka.api.OutgoingKafkaRecordMetadata;
 import io.smallrye.reactive.messaging.kafka.commit.ContextHolder;
-import io.smallrye.reactive.messaging.kafka.commit.KafkaLatestCommit;
+import io.smallrye.reactive.messaging.kafka.commit.KafkaThrottledLatestProcessedCommit;
 import io.smallrye.reactive.messaging.kafka.impl.ConfigHelper;
 import io.smallrye.reactive.messaging.kafka.impl.KafkaAdminClientRegistry;
 import io.smallrye.reactive.messaging.kafka.impl.KafkaSink;
@@ -84,6 +84,8 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
     public static final String DELAYED_RETRY_TOPIC = "delayed-retry-topic";
     public static final String DELAYED_RETRY_OFFSET = "delayed-retry-offset";
     public static final String DELAYED_RETRY_PARTITION = "delayed-retry-partition";
+
+    private static final String THROTTLED_UNPROCESSED_RECORD_MAX_AGE = "throttled.unprocessed-record-max-age.ms";
 
     @ApplicationScoped
     @Identifier(DELAYED_RETRY_TOPIC_STRATEGY)
@@ -178,7 +180,7 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
                     c -> kafkaCDIEvents.consumer().fire(c));
 
             return new KafkaDelayedRetryTopic(config.getChannel(), vertx, config, retryTopics, maxRetries, retryTimeout,
-                    deadQueueTopic, processor, kafkaSink, retryConsumer);
+                    deadQueueTopic, processor, kafkaSink, retryConsumer, reportFailure);
         }
     }
 
@@ -193,6 +195,7 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
     private final int maxRetries;
     private final long retryTimeout;
     private final int maxPollRecords;
+    private final KafkaThrottledLatestProcessedCommit retryCommitHandler;
 
     public KafkaDelayedRetryTopic(String channel, Vertx vertx, KafkaConnectorIncomingConfiguration configuration,
             List<String> retryTopics,
@@ -201,7 +204,8 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
             String deadQueueTopic,
             UnicastProcessor<Message<?>> dlqSource,
             KafkaSink dlqSink,
-            ReactiveKafkaConsumer consumer) {
+            ReactiveKafkaConsumer consumer,
+            BiConsumer<Throwable, Boolean> reportFailure) {
         super(vertx, configuration.config()
                 .getOptionalValue(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, Integer.class).orElse(60000));
         this.channel = channel;
@@ -216,6 +220,34 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
         this.consumer = consumer;
         this.maxPollRecords = configuration.config()
                 .getOptionalValue(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, Integer.class).orElse(500);
+        this.retryCommitHandler = createRetryCommitHandler(vertx, configuration, retryTopics, consumer, reportFailure);
+    }
+
+    /**
+     * The retry stream processes records concurrently (each one waits for its own delay), so a record can be
+     * acknowledged before an earlier record of the same partition. The retry consumer therefore uses the
+     * {@code throttled} strategy, which only commits up to the lowest record that is not acknowledged yet.
+     * <p>
+     * A retried record may wait up to the delay of its topic before it is processed, so that delay is added
+     * to {@code throttled.unprocessed-record-max-age.ms} for the health check of the retry consumer.
+     */
+    private static KafkaThrottledLatestProcessedCommit createRetryCommitHandler(Vertx vertx,
+            KafkaConnectorIncomingConfiguration configuration, List<String> retryTopics,
+            KafkaConsumer<?, ?> consumer, BiConsumer<Throwable, Boolean> reportFailure) {
+        int maxAge = getRetryUnprocessedRecordMaxAge(configuration.getThrottledUnprocessedRecordMaxAgeMs(), retryTopics);
+        Config commitConfig = Configs.override(configuration.config(),
+                Map.of(THROTTLED_UNPROCESSED_RECORD_MAX_AGE, maxAge));
+        return new KafkaThrottledLatestProcessedCommit.Factory().create(
+                new KafkaConnectorIncomingConfiguration(commitConfig), vertx, consumer, reportFailure);
+    }
+
+    // visible for testing
+    static int getRetryUnprocessedRecordMaxAge(int unprocessedRecordMaxAge, List<String> retryTopics) {
+        if (unprocessedRecordMaxAge <= 0) {
+            return unprocessedRecordMaxAge; // health check disabled
+        }
+        int longestDelay = retryTopics.stream().mapToInt(KafkaDelayedRetryTopic::getDelayFromTopic).max().orElse(0);
+        return unprocessedRecordMaxAge + longestDelay;
     }
 
     public static String getRetryTopic(String topic, int delayMillis) {
@@ -239,14 +271,16 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
     }
 
     public Multi<? extends IncomingKafkaRecord<?, ?>> retryStream() {
-        KafkaLatestCommit latestCommit = new KafkaLatestCommit(vertx, configuration, consumer);
-        consumer.setRebalanceListener(null, latestCommit);
+        consumer.setRebalanceListener(null, retryCommitHandler);
         Multi<ConsumerRecord<?, ?>> subscribe = consumer.subscribe(new HashSet<>(retryTopics));
-        latestCommit.capture(getContext());
+        retryCommitHandler.capture(getContext());
         return subscribe.onItem().transform(record -> new IncomingKafkaRecord<>(record, channel, -1,
-                latestCommit,
+                retryCommitHandler,
                 this,
                 configuration.getCloudEvents()))
+                // Register each record in poll order, before its delay: a record that is still waiting or
+                // being processed then holds back the committed offset of its partition.
+                .onItem().transformToUniAndConcatenate(record -> retryCommitHandler.received(record))
                 .onItem().transformToUni(record -> {
                     incrementRetryHeader(record.getHeaders());
                     Duration between = getDelay(record);
@@ -348,6 +382,13 @@ public class KafkaDelayedRetryTopic extends ContextHolder implements KafkaFailur
 
     @Override
     public void terminate() {
+        if (retryCommitHandler.getContext() != null) { // the retry stream was started
+            try {
+                retryCommitHandler.terminate(configuration.getGracefulShutdown());
+            } catch (Throwable e) {
+                log.exceptionOnClose(e);
+            }
+        }
         dlqSink.closeQuietly();
         consumer.close();
     }
