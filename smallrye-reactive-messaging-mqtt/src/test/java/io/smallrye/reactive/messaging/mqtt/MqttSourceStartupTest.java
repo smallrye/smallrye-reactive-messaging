@@ -2,9 +2,7 @@ package io.smallrye.reactive.messaging.mqtt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -95,7 +93,7 @@ class MqttSourceStartupTest {
         when(client.subscribe("heartbeat", RequestedQoS.QOS_0)).thenReturn(Future.succeededFuture(0));
 
         try (MockedStatic<Clients> clients = mockStatic(Clients.class)) {
-            clients.when(() -> Clients.getHolder(eq(vertx), any(), isNull())).thenReturn(holder);
+            clients.when(() -> Clients.retain(eq(vertx), any(), isNull(), anyString())).thenReturn(holder);
             Cancellable heartbeat = null;
             if (sharedClient) {
                 var heartbeatConfig = new MapBasedConfig().with("channel-name", "heartbeat")

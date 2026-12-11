@@ -158,4 +158,10 @@ public interface AMQPLogging extends BasicLogger {
     @LogMessage(level = Logger.Level.WARN)
     @Message(id = 16234, value = "A message sent to channel `%s` has been nacked, applying the disposition set in AmqpAcknowledgement (fatal: %s)")
     void nackedWithOverriddenDisposition(String channel, boolean fatal);
+
+    @LogMessage(level = Logger.Level.WARN)
+    @Message(id = 16235, value = "Restoring the AMQP message type `%s` for a message that lost it when intercepted "
+            + "(interceptors, observation, graceful shutdown tracking). The restored message acknowledges through the "
+            + "intercepted message")
+    void restoringAmqpMessageType(String messageType);
 }

@@ -386,13 +386,11 @@ public class KafkaSink {
         if (processor != null) {
             processor.cancel();
         }
-
         try {
             this.client.close();
         } catch (Throwable e) {
             log.errorWhileClosingWriteStream(e);
         }
-
         if (health != null) {
             health.close();
         }

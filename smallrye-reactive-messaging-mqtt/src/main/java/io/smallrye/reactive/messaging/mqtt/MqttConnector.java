@@ -2,14 +2,14 @@ package io.smallrye.reactive.messaging.mqtt;
 
 import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction.*;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.context.Destroyed;
-import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
@@ -18,6 +18,7 @@ import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
+import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ClientCustomizer;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
@@ -99,8 +100,8 @@ public class MqttConnector implements InboundConnector, OutboundConnector, Healt
     Instance<MqttClientSessionCustomizer> sessionCustomizers;
 
     private Vertx vertx;
-    private final List<MqttSource> sources = new CopyOnWriteArrayList<>();
-    private final List<MqttSink> sinks = new CopyOnWriteArrayList<>();
+    private final Map<String, MqttSource> sources = new ConcurrentHashMap<>();
+    private final Map<String, MqttSink> sinks = new ConcurrentHashMap<>();
 
     @PostConstruct
     void init() {
@@ -109,27 +110,27 @@ public class MqttConnector implements InboundConnector, OutboundConnector, Healt
 
     @Override
     public Flow.Publisher<? extends Message<?>> getPublisher(Config config) {
-        MqttSource source = new MqttSource(vertx, new MqttConnectorIncomingConfiguration(config), configCustomizers,
-                instances, sessionCustomizers);
-        sources.add(source);
+        MqttConnectorIncomingConfiguration ic = new MqttConnectorIncomingConfiguration(config);
+        MqttSource source = new MqttSource(vertx, ic, configCustomizers, instances, sessionCustomizers);
+        sources.put(ic.getChannel(), source);
         return source.getSource();
     }
 
     @Override
     public Flow.Subscriber<? extends Message<?>> getSubscriber(Config config) {
-        MqttSink sink = new MqttSink(vertx, new MqttConnectorOutgoingConfiguration(config), configCustomizers, instances,
-                sessionCustomizers);
-        sinks.add(sink);
+        MqttConnectorOutgoingConfiguration oc = new MqttConnectorOutgoingConfiguration(config);
+        MqttSink sink = new MqttSink(vertx, oc, configCustomizers, instances, sessionCustomizers);
+        sinks.put(oc.getChannel(), sink);
         return sink.getSink();
     }
 
     @Override
     public HealthReport getStartup() {
         HealthReport.HealthReportBuilder builder = HealthReport.builder();
-        for (MqttSource source : sources) {
+        for (MqttSource source : sources.values()) {
             source.isStarted(builder);
         }
-        for (MqttSink sink : sinks) {
+        for (MqttSink sink : sinks.values()) {
             sink.isStarted(builder);
         }
         return builder.build();
@@ -138,10 +139,10 @@ public class MqttConnector implements InboundConnector, OutboundConnector, Healt
     @Override
     public HealthReport getReadiness() {
         HealthReport.HealthReportBuilder builder = HealthReport.builder();
-        for (MqttSource source : sources) {
+        for (MqttSource source : sources.values()) {
             source.isReady(builder);
         }
-        for (MqttSink sink : sinks) {
+        for (MqttSink sink : sinks.values()) {
             sink.isReady(builder);
         }
         return builder.build();
@@ -151,17 +152,52 @@ public class MqttConnector implements InboundConnector, OutboundConnector, Healt
     @Override
     public HealthReport getLiveness() {
         HealthReport.HealthReportBuilder builder = HealthReport.builder();
-        for (MqttSource source : sources) {
+        for (MqttSource source : sources.values()) {
             source.isAlive(builder);
         }
-        for (MqttSink sink : sinks) {
+        for (MqttSink sink : sinks.values()) {
             sink.isAlive(builder);
         }
         return builder.build();
     }
 
-    public void destroy(@Observes @Destroyed(ApplicationScoped.class) final Object context) {
-        Clients.clear();
+    @Override
+    public Uni<Void> closeIncoming(String channel) {
+        MqttSource source = sources.remove(channel);
+        if (source == null) {
+            return Uni.createFrom().voidItem();
+        }
+        return Uni.createFrom().completionStage(source.close().toCompletionStage());
+    }
+
+    @Override
+    public Uni<Void> closeOutgoing(String channel) {
+        MqttSink sink = sinks.remove(channel);
+        if (sink == null) {
+            return Uni.createFrom().voidItem();
+        }
+        return Uni.createFrom().completionStage(sink.close().toCompletionStage());
+    }
+
+    @Override
+    public Uni<Void> terminate() {
+        // Close the channels not closed one by one, then stop the clients still left.
+        List<Uni<Void>> closing = new ArrayList<>();
+        sources.values().forEach(source -> closing.add(Uni.createFrom().completionStage(source.close().toCompletionStage())));
+        sinks.values().forEach(sink -> closing.add(Uni.createFrom().completionStage(sink.close().toCompletionStage())));
+        sources.clear();
+        sinks.clear();
+        if (closing.isEmpty()) {
+            return Uni.createFrom().completionStage(Clients.stopAll().toCompletionStage())
+                    .onFailure().recoverWithNull()
+                    .replaceWithVoid();
+        }
+        // Completed once the clients are stopped, so that nothing still uses them afterwards.
+        return Uni.join().all(closing).andCollectFailures()
+                .onFailure().recoverWithNull()
+                .chain(() -> Uni.createFrom().completionStage(Clients.stopAll().toCompletionStage()))
+                .onFailure().recoverWithNull()
+                .replaceWithVoid();
     }
 
 }
