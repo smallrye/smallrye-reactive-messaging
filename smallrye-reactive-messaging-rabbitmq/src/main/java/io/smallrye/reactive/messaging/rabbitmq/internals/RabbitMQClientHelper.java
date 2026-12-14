@@ -387,6 +387,10 @@ public class RabbitMQClientHelper {
     public static void establishBindings(
             final Channel channel,
             final RabbitMQConnectorIncomingConfiguration ic) throws IOException {
+        // The bindings are declared together with the queue (queue.declare)
+        if (!ic.getQueueDeclare()) {
+            return;
+        }
 
         final String exchangeName = getExchangeName(ic);
         final String queueName = getQueueName(ic);
