@@ -61,6 +61,15 @@ public class IncomingRabbitMQMessage<T> implements ContextAwareMessage<T>, Metad
         }
     }
 
+    private IncomingRabbitMQMessage(IncomingRabbitMQMessage<T> message, RabbitMQAckHandler ackHandler,
+            RabbitMQNackHandler nackHandler) {
+        this.payload = message.payload;
+        this.metadata = message.getMetadata();
+        this.rabbitMQMetadata = message.rabbitMQMetadata;
+        this.ackHandler = ackHandler;
+        this.nackHandler = nackHandler;
+    }
+
     /**
      * Create a message with auto-ack (no explicit acknowledgement needed).
      */
@@ -180,6 +189,23 @@ public class IncomingRabbitMQMessage<T> implements ContextAwareMessage<T>, Metad
                     });
         }
         return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Returns a message with the same payload and metadata as this one, which is acknowledged and negatively
+     * acknowledged with the given handlers.
+     * <p>
+     * The connector passes such a message to a custom
+     * {@link io.smallrye.reactive.messaging.rabbitmq.fault.RabbitMQFailureHandler}, because this message is already
+     * being nacked when the failure handler is called, so calling its own {@link #ack(Metadata)} or
+     * {@link #nack(Throwable, Metadata)} again does nothing.
+     *
+     * @param ackHandler the handler called by {@link #ack(Metadata)} on the returned message
+     * @param nackHandler the handler called by {@link #nack(Throwable, Metadata)} on the returned message
+     * @return the new message
+     */
+    public IncomingRabbitMQMessage<T> withAckHandlers(RabbitMQAckHandler ackHandler, RabbitMQNackHandler nackHandler) {
+        return new IncomingRabbitMQMessage<>(this, ackHandler, nackHandler);
     }
 
     @Override

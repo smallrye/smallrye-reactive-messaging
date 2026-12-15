@@ -37,6 +37,13 @@ public interface RabbitMQFailureHandler {
 
     /**
      * Handle message failure.
+     * <p>
+     * The handler settles the message. {@code message} has the same payload and metadata as the failed message,
+     * including its {@link io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata} with the headers, such as
+     * {@code x-delivery-count}. Its {@code ack} and {@code nack} settle the RabbitMQ message directly: {@code ack}
+     * acknowledges it, and {@code nack} rejects it without requeue, unless the nack metadata contains
+     * {@code new RabbitMQRejectMetadata(true)}. If the handler calls neither, the RabbitMQ message stays
+     * unacknowledged.
      *
      * @param message the failed message
      * @param metadata additional nack metadata, may be {@code null}
