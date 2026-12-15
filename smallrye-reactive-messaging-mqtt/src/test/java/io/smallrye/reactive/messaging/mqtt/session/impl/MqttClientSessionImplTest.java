@@ -1,11 +1,19 @@
 package io.smallrye.reactive.messaging.mqtt.session.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -29,7 +37,10 @@ import io.smallrye.reactive.messaging.mqtt.session.SessionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SessionState;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionState;
+import io.vertx.core.VertxException;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.internal.VertxInternal;
+import io.vertx.mqtt.MqttClient;
 import io.vertx.mutiny.core.Vertx;
 
 class MqttClientSessionImplTest {
@@ -82,6 +93,69 @@ class MqttClientSessionImplTest {
         reconnect.setDelay(Duration.ofSeconds(1));
         options.setReconnectDelay(reconnect);
         return options;
+    }
+
+    @Test
+    void publishAcknowledgementCannotOvertakeRegistration() throws Exception {
+        MqttClientSession session = MqttClientSession.create(vertx.getDelegate(), defaultOptions());
+        session.start().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        CompletableFuture<Integer> acknowledged = new CompletableFuture<>();
+        session.publishCompletionHandler(acknowledged::complete);
+
+        var field = MqttClientSessionImpl.class.getDeclaredField("client");
+        field.setAccessible(true);
+        MqttClient client = spy((MqttClient) field.get(session));
+        field.set(session, client);
+        doAnswer(invocation -> {
+            Object sent = invocation.callRealMethod();
+            // Without confinement, publishing runs on the worker: hold it until PUBACK arrives,
+            // before registration. With confinement, publishing runs on the connection context
+            // and must return so that the same context can process PUBACK.
+            if (io.vertx.core.Vertx.currentContext().isWorkerContext()) {
+                acknowledged.get(5, TimeUnit.SECONDS);
+            }
+            return sent;
+        }).when(client).publish(anyString(), any(Buffer.class), any(MqttQoS.class), anyBoolean(), anyBoolean());
+
+        var published = ((VertxInternal) vertx.getDelegate()).createWorkerContext()
+                .executeBlocking(() -> session.publish("test/early-puback", Buffer.buffer("hello"),
+                        MqttQoS.AT_LEAST_ONCE, false, false))
+                .compose(future -> future).toCompletionStage().toCompletableFuture();
+        Integer packetId = acknowledged.get(5, TimeUnit.SECONDS);
+        assertThat(published.get(5, TimeUnit.SECONDS)).isEqualTo(packetId);
+    }
+
+    @Test
+    void publishAfterStopDoesNotWaitForFormerConnectionContext() throws Exception {
+        var core = (VertxInternal) vertx.getDelegate();
+        var owner = core.createWorkerContext();
+        MqttClientSession session = MqttClientSession.create(core, defaultOptions());
+        var stopped = new CompletableFuture<Void>();
+        owner.runOnContext(ignored -> session.start().compose(connected -> session.stop())
+                .onSuccess(stopped::complete).onFailure(stopped::completeExceptionally));
+        stopped.get(5, TimeUnit.SECONDS);
+        assertThat(session.getState()).isEqualTo(SessionState.DISCONNECTED);
+
+        var busy = new CompletableFuture<Void>();
+        var release = new CountDownLatch(1);
+        owner.runOnContext(ignored -> {
+            busy.complete(null);
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            busy.get(5, TimeUnit.SECONDS);
+            var published = session.publish("test/disconnected", Buffer.buffer("hello"), MqttQoS.AT_LEAST_ONCE)
+                    .toCompletionStage().toCompletableFuture();
+            assertThatThrownBy(() -> published.get(5, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(VertxException.class)
+                    .hasRootCauseMessage("Session is not connected");
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
