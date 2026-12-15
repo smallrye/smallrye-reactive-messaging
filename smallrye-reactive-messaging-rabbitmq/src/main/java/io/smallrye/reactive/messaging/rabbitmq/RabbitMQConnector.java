@@ -23,6 +23,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.impl.CredentialsProvider;
 
 import io.opentelemetry.api.OpenTelemetry;
+import io.smallrye.common.annotation.Identifier;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.reactive.messaging.ClientCustomizer;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
@@ -31,6 +32,7 @@ import io.smallrye.reactive.messaging.connector.OutboundConnector;
 import io.smallrye.reactive.messaging.health.HealthReport;
 import io.smallrye.reactive.messaging.health.HealthReporter;
 import io.smallrye.reactive.messaging.providers.connectors.ExecutionHolder;
+import io.smallrye.reactive.messaging.rabbitmq.fault.RabbitMQFailureHandler;
 import io.smallrye.reactive.messaging.rabbitmq.internals.IncomingRabbitMQChannel;
 import io.smallrye.reactive.messaging.rabbitmq.internals.OutgoingRabbitMQChannel;
 import io.smallrye.reactive.messaging.rabbitmq.internals.RabbitMQClientHelper;
@@ -167,6 +169,10 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
     @Inject
     Instance<OpenTelemetry> openTelemetryInstance;
 
+    @Inject
+    @Any
+    Instance<RabbitMQFailureHandler.Factory> failureHandlerFactories;
+
     private final Map<String, IncomingRabbitMQChannel> incomingChannels = new ConcurrentHashMap<>();
     private final Map<String, OutgoingRabbitMQChannel> outgoingChannels = new ConcurrentHashMap<>();
     private final Map<String, ConnectionHolder> connections = new ConcurrentHashMap<>();
@@ -195,7 +201,8 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
 
         IncomingRabbitMQChannel channel = new IncomingRabbitMQChannel(
                 holder, ic, configMaps, openTelemetryInstance,
-                sharedChannelName != null ? sharedChannelName : ic.getChannel());
+                sharedChannelName != null ? sharedChannelName : ic.getChannel(),
+                createCustomFailureHandler(ic));
 
         incomingChannels.put(ic.getChannel(), channel);
 
@@ -359,5 +366,27 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
 
     public Instance<ClientCustomizer<ConnectionFactory>> configCustomizers() {
         return configCustomizers;
+    }
+
+    /**
+     * Creates the handler of a failure strategy which isn't one of the built-in strategies, from the
+     * {@link RabbitMQFailureHandler.Factory} bean with that {@link Identifier}.
+     *
+     * @return the handler, or {@code null} for a built-in strategy or when no such bean exists, in which case the
+     *         channel reports the unknown strategy
+     */
+    private RabbitMQFailureHandler createCustomFailureHandler(RabbitMQConnectorIncomingConfiguration ic) {
+        String strategy = ic.getFailureStrategy();
+        switch (strategy) {
+            case RabbitMQFailureHandler.Strategy.ACCEPT:
+            case RabbitMQFailureHandler.Strategy.REJECT:
+            case RabbitMQFailureHandler.Strategy.REQUEUE:
+            case RabbitMQFailureHandler.Strategy.FAIL:
+                return null;
+            default:
+                Instance<RabbitMQFailureHandler.Factory> factory = failureHandlerFactories
+                        .select(Identifier.Literal.of(strategy));
+                return factory.isResolvable() ? factory.get().create(ic, this) : null;
+        }
     }
 }

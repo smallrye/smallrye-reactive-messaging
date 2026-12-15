@@ -162,9 +162,16 @@ To do that, use the `Message.nack(Throwable, Metadata)` method by including the
 
 In addition, you can also provide your own failure strategy.
 To provide a failure strategy implement a bean exposing the interface
-{{ javadoc('io.smallrye.reactive.messaging.rabbitmq.og.fault.RabbitMQFailureHandler') }},
-qualified with a `@Identifier`.
+`RabbitMQFailureHandler.Factory`, qualified with a `@Identifier`. Its `create` method
+returns the {{ javadoc('io.smallrye.reactive.messaging.rabbitmq.og.fault.RabbitMQFailureHandler') }}
+of a channel.
 Set the name of the bean as the `failure-strategy` channel setting.
+
+The failure handler settles the failed message. The message it receives has the same payload
+and metadata, including the `IncomingRabbitMQMetadata` with the headers, such as `x-delivery-count`.
+Calling `ack` or `nack` on that message settles the RabbitMQ message directly: `ack` acknowledges it,
+and `nack` rejects it without requeue, unless the metadata contains a `RabbitMQRejectMetadata`
+with `requeue` set to `true`.
 
 
 ## Configuration Reference

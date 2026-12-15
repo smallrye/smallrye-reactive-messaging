@@ -64,6 +64,9 @@ public class IncomingRabbitMQChannel {
     // The name of the shared AMQP channel this channel consumes on.
     private final String sharedChannelName;
 
+    // The handler of a custom failure strategy, null for the built-in strategies.
+    private final RabbitMQFailureHandler failureHandler;
+
     public IncomingRabbitMQChannel(
             ConnectionHolder connectionHolder,
             RabbitMQConnectorIncomingConfiguration configuration,
@@ -83,11 +86,26 @@ public class IncomingRabbitMQChannel {
             Instance<java.util.Map<String, ?>> configMaps,
             Instance<OpenTelemetry> openTelemetryInstance,
             String sharedChannelName) {
+        this(connectionHolder, configuration, configMaps, openTelemetryInstance, sharedChannelName, null);
+    }
+
+    /**
+     * @param failureHandler the handler of the channel's failure strategy, when it isn't one of the built-in
+     *        strategies, {@code null} otherwise
+     */
+    public IncomingRabbitMQChannel(
+            ConnectionHolder connectionHolder,
+            RabbitMQConnectorIncomingConfiguration configuration,
+            Instance<java.util.Map<String, ?>> configMaps,
+            Instance<OpenTelemetry> openTelemetryInstance,
+            String sharedChannelName,
+            RabbitMQFailureHandler failureHandler) {
 
         this.connectionHolder = connectionHolder;
         this.configuration = configuration;
         this.configMaps = configMaps;
         this.sharedChannelName = sharedChannelName;
+        this.failureHandler = failureHandler;
         this.incomingContext = connectionHolder.getOrCreateSharedChannelContext(sharedChannelName);
 
         // Initialize tracing if enabled
@@ -379,7 +397,20 @@ public class IncomingRabbitMQChannel {
                     }
                 };
             default:
-                throw ex.illegalArgumentUnknownFailureStrategy(failureStrategy);
+                if (failureHandler == null) {
+                    throw ex.illegalArgumentUnknownFailureStrategy(failureStrategy);
+                }
+                io.vertx.mutiny.core.Context failureContext = io.vertx.mutiny.core.Context.newInstance(incomingContext);
+                return new RabbitMQNackHandler() {
+                    @Override
+                    public <V> java.util.concurrent.CompletionStage<Void> handle(
+                            IncomingRabbitMQMessage<V> message, Metadata metadata, Throwable reason) {
+                        // The message is already being nacked, so its own ack and nack do nothing:
+                        // the handler gets a copy which it settles with the base handlers.
+                        return failureHandler.handle(message.withAckHandlers(baseAck, baseNack), metadata,
+                                failureContext, reason);
+                    }
+                };
         }
     }
 
