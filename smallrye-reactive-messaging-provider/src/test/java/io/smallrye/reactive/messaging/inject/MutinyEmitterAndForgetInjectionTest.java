@@ -1,6 +1,7 @@
 package io.smallrye.reactive.messaging.inject;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -103,11 +104,9 @@ public class MutinyEmitterAndForgetInjectionTest extends WeldTestBaseWithoutTail
 
     @Test
     public void testWithMissingChannel() {
-        try {
-            installInitializeAndGet(BeanWithMissingChannel.class).emitter().sendAndForget("foo");
-        } catch (DefinitionException e) {
-            assertThat(e).hasMessageContaining("SRMSG00019");
-        }
+        assertThatThrownBy(() -> installInitializeAndGet(BeanWithMissingChannel.class).emitter().sendAndForget("foo"))
+                .isInstanceOf(DefinitionException.class)
+                .hasMessageContaining("SRMSG00019");
     }
 
     @Test
