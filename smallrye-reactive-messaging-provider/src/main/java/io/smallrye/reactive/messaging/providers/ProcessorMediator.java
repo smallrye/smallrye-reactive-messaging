@@ -55,7 +55,7 @@ public class ProcessorMediator extends AbstractMediator {
     @Override
     public void connectToUpstream(Multi<? extends Message<?>> publisher) {
         assert mapper != null;
-        this.publisher = decorate(publisher.plug(m -> mapper.apply(convert(m))));
+        this.publisher = decorate(publisher.plug(m -> mapper.apply(decorateSubscriberSource(convert(m)))));
     }
 
     @Override
