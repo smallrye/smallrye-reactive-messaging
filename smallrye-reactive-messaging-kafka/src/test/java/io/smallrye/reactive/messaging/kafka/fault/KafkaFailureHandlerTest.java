@@ -16,8 +16,10 @@ import static io.smallrye.reactive.messaging.kafka.fault.KafkaDeadLetterQueue.DE
 import static io.smallrye.reactive.messaging.kafka.fault.KafkaDeadLetterQueue.DEAD_LETTER_TOPIC;
 import static io.smallrye.reactive.messaging.kafka.fault.KafkaDelayedRetryTopic.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,7 +34,9 @@ import java.util.function.Function;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.spi.DeploymentException;
 
+import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerInterceptor;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -925,6 +929,44 @@ public class KafkaFailureHandlerTest extends KafkaCompanionTestBase {
 
         assertThat(bean.consumers()).isEqualTo(2L);
         assertThat(bean.producers()).isEqualTo(1);
+    }
+
+    @Test
+    public void testDelayedRetryStrategyWithExplicitDelays() {
+        addBeans(KafkaDelayedRetryTopic.Factory.class);
+        String firstRetry = getRetryTopic(topic, 900000);
+        String secondRetry = topic + "-slow";
+        String deadLetter = topic + "-dlq";
+        companion.topics().create(Map.of(topic, 1, firstRetry, 1, secondRetry, 1, deadLetter, 1));
+
+        KafkaMapBasedConfig config = getDelayedRetryConfigTimeout(topic, List.of(firstRetry, secondRetry), 60000);
+        config.put("delayed-retry-topic.delays", "0, 900000");
+        MyReceiverBean bean = runApplication(config, MyReceiverBean.class);
+        await().until(this::isReady);
+
+        companion.produceIntegers().fromRecords(new ProducerRecord<>(topic, 3)).awaitCompletion();
+        ConsumerTask<String, Integer> deadLetters = companion.consumeIntegers().fromTopics(deadLetter, 1)
+                .awaitCompletion(Duration.ofSeconds(30));
+
+        // The configured zero overrides the first topic's suffix. The next delay exceeds the timeout.
+        assertThat(bean.list()).containsExactly(3, 3);
+        assertThat(deadLetters.getFirstRecord().value()).isEqualTo(3);
+        assertThat(companion.offsets().get(new TopicPartition(firstRetry, 0), OffsetSpec.latest()).offset()).isEqualTo(1);
+        assertThat(companion.offsets().get(new TopicPartition(secondRetry, 0), OffsetSpec.latest()).offset()).isZero();
+    }
+
+    @Test
+    public void testDelayedRetryStrategyRejectsInvalidTopicAtStartup() {
+        addBeans(KafkaDelayedRetryTopic.Factory.class);
+        String retryTopic = topic + "-retry";
+
+        assertThatThrownBy(() -> runApplication(getDelayedRetryConfig(topic, List.of(retryTopic)), MyReceiverBean.class))
+                .isInstanceOf(DeploymentException.class)
+                .cause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("`kafka`")
+                .hasMessageContaining("delayed-retry-topic.topics")
+                .hasMessageContaining(retryTopic);
     }
 
     @Test

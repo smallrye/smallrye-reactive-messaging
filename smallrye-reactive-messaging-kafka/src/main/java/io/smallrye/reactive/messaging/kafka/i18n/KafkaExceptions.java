@@ -109,4 +109,19 @@ public interface KafkaExceptions {
     @Message(id = 18029, value = "Transaction not started. Call beginTransaction() first.")
     IllegalStateException transactionNotStarted();
 
+    @Message(id = 18030, value = "`delayed-retry-topic.topics` for Kafka channel `%s` must contain at least one topic and no blank topics")
+    IllegalArgumentException emptyDelayedRetryTopics(String channel);
+
+    @Message(id = 18031, value = "`delayed-retry-topic.delays` for Kafka channel `%s` requires one delay per retry topic (expected %d, got %d)")
+    IllegalArgumentException wrongDelayedRetryDelayCount(String channel, int expected, int actual);
+
+    @Message(id = 18032, value = "Invalid `delayed-retry-topic.topics` entry `%s` for Kafka channel `%s`: use a `_<milliseconds>` suffix or set `delayed-retry-topic.delays`")
+    IllegalArgumentException invalidDelayedRetryTopic(String topic, String channel, @Cause Throwable cause);
+
+    @Message(id = 18033, value = "Invalid `delayed-retry-topic.delays` value `%s` for topic `%s` on Kafka channel `%s`: expected a non-negative integer in milliseconds")
+    IllegalArgumentException invalidDelayedRetryDelay(String value, String topic, String channel, @Cause Throwable cause);
+
+    @Message(id = 18034, value = "`delayed-retry-topic.delays` for Kafka channel `%s` assigns different delays to retry topic `%s`")
+    IllegalArgumentException conflictingDelayedRetryDelays(String channel, String topic);
+
 }
