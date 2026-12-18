@@ -37,6 +37,7 @@ import io.smallrye.reactive.messaging.providers.helpers.ConfigUtils;
 import io.smallrye.reactive.messaging.providers.i18n.ProviderLogging;
 import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorCommonConfiguration;
 import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorIncomingConfiguration;
+import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorOutgoingConfiguration;
 
 public class RabbitMQClientHelper {
 
@@ -309,14 +310,38 @@ public class RabbitMQClientHelper {
             final Channel channel,
             final RabbitMQConnectorIncomingConfiguration ic,
             final Instance<Map<String, ?>> configMaps) throws IOException {
+        return declareQueueIfNeeded(channel, ic, getQueueName(ic), configMaps);
+    }
 
-        final String queueName = getQueueName(ic);
+    /**
+     * Declare the queue configured on an outgoing channel, and bind it to the exchange the channel publishes to.
+     * <p>
+     * Nothing is declared if the outgoing channel doesn't set {@code queue.name}. Such a queue is not consumed by the
+     * application, for example an error queue, holding the messages the application gave up on.
+     */
+    public static void declareOutgoingQueueIfNeeded(
+            final Channel channel,
+            final RabbitMQConnectorOutgoingConfiguration oc,
+            final Instance<Map<String, ?>> configMaps) throws IOException {
+        Optional<String> queueName = oc.getQueueName();
+        if (queueName.isEmpty()) {
+            return;
+        }
+        declareQueueIfNeeded(channel, oc, queueName.get(), configMaps);
+        establishBindings(channel, oc, queueName.get());
+    }
+
+    private static String declareQueueIfNeeded(
+            final Channel channel,
+            final RabbitMQConnectorCommonConfiguration config,
+            final String queueName,
+            final Instance<Map<String, ?>> configMaps) throws IOException {
 
         if (REPLY_TO_PSEUDO_QUEUE.equals(queueName)) {
             return queueName;
         }
 
-        if (!ic.getQueueDeclare()) {
+        if (!config.getQueueDeclare()) {
             // Not declaring the queue, just validate it exists
             try {
                 channel.queueDeclarePassive(queueName);
@@ -330,30 +355,30 @@ public class RabbitMQClientHelper {
         // Build queue arguments
         final Map<String, Object> queueArgs = new HashMap<>();
         if (configMaps != null) {
-            Instance<Map<String, ?>> queueArguments = CDIUtils.getInstanceById(configMaps, ic.getQueueArguments());
+            Instance<Map<String, ?>> queueArguments = CDIUtils.getInstanceById(configMaps, config.getQueueArguments());
             if (queueArguments.isResolvable()) {
                 Map<String, ?> argsMap = queueArguments.get();
                 queueArgs.putAll(argsMap);
             }
         }
 
-        if (ic.getAutoBindDlq()) {
-            queueArgs.put("x-dead-letter-exchange", ic.getDeadLetterExchange());
-            queueArgs.put("x-dead-letter-routing-key", ic.getDeadLetterRoutingKey().orElse(queueName));
+        if (config instanceof RabbitMQConnectorIncomingConfiguration incoming && incoming.getAutoBindDlq()) {
+            queueArgs.put("x-dead-letter-exchange", incoming.getDeadLetterExchange());
+            queueArgs.put("x-dead-letter-routing-key", incoming.getDeadLetterRoutingKey().orElse(queueName));
         }
 
-        ic.getQueueSingleActiveConsumer().ifPresent(sac -> queueArgs.put("x-single-active-consumer", sac));
-        ic.getQueueXQueueType().ifPresent(queueType -> queueArgs.put("x-queue-type", queueType));
-        ic.getQueueXQueueMode().ifPresent(queueMode -> queueArgs.put("x-queue-mode", queueMode));
-        ic.getQueueTtl().ifPresent(queueTtl -> {
+        config.getQueueSingleActiveConsumer().ifPresent(sac -> queueArgs.put("x-single-active-consumer", sac));
+        config.getQueueXQueueType().ifPresent(queueType -> queueArgs.put("x-queue-type", queueType));
+        config.getQueueXQueueMode().ifPresent(queueMode -> queueArgs.put("x-queue-mode", queueMode));
+        config.getQueueTtl().ifPresent(queueTtl -> {
             if (queueTtl >= 0) {
                 queueArgs.put("x-message-ttl", queueTtl);
             } else {
                 throw ex.illegalArgumentInvalidQueueTtl();
             }
         });
-        ic.getQueueXMaxPriority().ifPresent(maxPriority -> queueArgs.put("x-max-priority", maxPriority));
-        ic.getQueueXDeliveryLimit().ifPresent(deliveryLimit -> queueArgs.put("x-delivery-limit", deliveryLimit));
+        config.getQueueXMaxPriority().ifPresent(maxPriority -> queueArgs.put("x-max-priority", maxPriority));
+        config.getQueueXDeliveryLimit().ifPresent(deliveryLimit -> queueArgs.put("x-delivery-limit", deliveryLimit));
 
         String serverQueueName = serverQueueName(queueName);
 
@@ -367,9 +392,9 @@ public class RabbitMQClientHelper {
             } else {
                 channel.queueDeclare(
                         serverQueueName,
-                        ic.getQueueDurable(),
-                        ic.getQueueExclusive(),
-                        ic.getQueueAutoDelete(),
+                        config.getQueueDurable(),
+                        config.getQueueExclusive(),
+                        config.getQueueAutoDelete(),
                         queueArgs);
                 actualQueueName = serverQueueName;
             }
@@ -387,26 +412,32 @@ public class RabbitMQClientHelper {
     public static void establishBindings(
             final Channel channel,
             final RabbitMQConnectorIncomingConfiguration ic) throws IOException {
+        establishBindings(channel, ic, getQueueName(ic));
+    }
+
+    private static void establishBindings(
+            final Channel channel,
+            final RabbitMQConnectorCommonConfiguration config,
+            final String queueName) throws IOException {
         // The bindings are declared together with the queue (queue.declare)
-        if (!ic.getQueueDeclare()) {
+        if (!config.getQueueDeclare()) {
             return;
         }
 
-        final String exchangeName = getExchangeName(ic);
-        final String queueName = getQueueName(ic);
+        final String exchangeName = getExchangeName(config);
         final List<String> routingKeys;
-        if (ic.getRoutingKeys().isPresent()) {
-            String routingKeysStr = ic.getRoutingKeys().get();
+        if (config.getRoutingKeys().isPresent()) {
+            String routingKeysStr = config.getRoutingKeys().get();
             routingKeys = Arrays.stream(routingKeysStr.split(","))
                     .map(String::trim)
                     .map(s -> "\"\"".equals(s) ? "" : s)
                     .toList();
-        } else if ("x-local-random".equals(ic.getExchangeType())) {
+        } else if ("x-local-random".equals(config.getExchangeType())) {
             routingKeys = Collections.singletonList("");
         } else {
             routingKeys = Collections.singletonList(DEFAULT_ROUTING_KEY);
         }
-        final Map<String, Object> arguments = parseArguments(ic.getArguments());
+        final Map<String, Object> arguments = parseArguments(config.getArguments());
 
         // Skip queue bindings if exchange name is default ("") or pseudo-queue
         if (exchangeName.isEmpty() || REPLY_TO_PSEUDO_QUEUE.equals(queueName)) {

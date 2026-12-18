@@ -65,6 +65,51 @@ class RabbitMQTest extends WeldTestBase {
         assertThat(exchange.getBoolean("internal")).isFalse();
     }
 
+    /**
+     * An outgoing channel declares the queue set with queue.name, and binds it to the exchange, although no channel
+     * consumes it, such as an error queue.
+     */
+    @Test
+    void testOutgoingQueueDeclarations() throws Exception {
+        final String routingKey = "error";
+        final String queueType = "quorum";
+
+        weld.addBeanClass(ProducingBean.class);
+
+        new MapBasedConfig()
+                .put("mp.messaging.outgoing.sink.exchange.name", exchangeName)
+                .put("mp.messaging.outgoing.sink.exchange.type", "direct")
+                .put("mp.messaging.outgoing.sink.default-routing-key", routingKey)
+                .put("mp.messaging.outgoing.sink.queue.name", queueName)
+                .put("mp.messaging.outgoing.sink.queue.x-queue-type", queueType)
+                .put("mp.messaging.outgoing.sink.routing-keys", routingKey)
+                .put("mp.messaging.outgoing.sink.connector", RabbitMQConnector.CONNECTOR_NAME)
+                .put("mp.messaging.outgoing.sink.host", host)
+                .put("mp.messaging.outgoing.sink.port", port)
+                .put("mp.messaging.outgoing.sink.tracing.enabled", false)
+                .put("rabbitmq-username", username)
+                .put("rabbitmq-password", password)
+                .put("rabbitmq-reconnect-attempts", 0)
+                .write();
+
+        SmallRyeConfigTestUtil.installConfig();
+        container = weld.initialize();
+        await().until(() -> isRabbitMQConnectorAvailable(container));
+
+        final JsonObject queue = usage.getQueue(queueName);
+        assertThat(queue).isNotNull();
+        assertThat(queue.getString("name")).isEqualTo(queueName);
+        assertThat(queue.getBoolean("durable")).isTrue();
+        assertThat(queue.getString("type")).isEqualTo(queueType);
+
+        final JsonArray queueBindings = usage.getBindings(exchangeName, queueName);
+        assertThat(queueBindings.size()).isEqualTo(1);
+        assertThat(queueBindings.getJsonObject(0).getString("routing_key")).isEqualTo(routingKey);
+
+        // The queue isn't consumed: the messages sent to the exchange stay in it
+        await().atMost(1, TimeUnit.MINUTES).until(() -> usage.getMessageCount(queueName) == 10);
+    }
+
     @Test
     void testIncomingDeclarations() throws Exception {
         final boolean exchangeDurable = false;
