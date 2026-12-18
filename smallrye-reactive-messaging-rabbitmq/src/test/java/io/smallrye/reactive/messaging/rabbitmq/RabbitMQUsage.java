@@ -207,6 +207,21 @@ public class RabbitMQUsage {
         }
     }
 
+    /**
+     * Returns the number of messages ready in the named queue, which must exist.
+     *
+     * @param queue the name of the queue
+     * @return the number of messages ready for delivery
+     */
+    public int getMessageCount(String queue) {
+        try {
+            ensureConnected();
+            return channel.queueDeclarePassive(queue).getMessageCount();
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to get the message count of " + queue, e);
+        }
+    }
+
     public void consumeIntegers(String exchange, String routingKey, Consumer<Integer> consumer) {
         try {
             ensureConnected();

@@ -208,6 +208,30 @@ mp.messaging.outgoing.channel-name-for-default-exchange.connector=smallrye-rabbi
 mp.messaging.outgoing.channel-name-for-default-exchange.exchange.name=""
 ```
 
+## Declaring a queue from an outgoing channel
+
+An outgoing channel only publishes to an exchange, but it can also declare a queue, and bind it to that exchange,
+when the `queue.name` attribute is set.
+This is useful for queues that are not consumed by the application, so that they don't need to be created beforehand.
+
+For example, an _error queue_ holds the messages that the application gave up on, after a number of retries
+through a dead letter queue, for an operator to inspect them.
+The application sends those messages to an `errors` exchange, using an outgoing channel that also declares
+the `error-queue` queue, bound to the `errors` exchange with the `error` routing key:
+
+```properties
+mp.messaging.outgoing.errors.exchange.name=errors
+mp.messaging.outgoing.errors.exchange.type=direct
+mp.messaging.outgoing.errors.default-routing-key=error
+mp.messaging.outgoing.errors.queue.name=error-queue
+mp.messaging.outgoing.errors.routing-keys=error
+```
+
+The queue is declared with the same `queue.*` attributes as on incoming channels, such as `queue.durable`,
+`queue.x-queue-type` or `queue.arguments`, and bound with the `routing-keys` (`#` by default) and `arguments` attributes.
+Set `queue.declare` to `false` to only check that the queue exists.
+The queue is not bound when the channel publishes to the default exchange (`exchange.name=""`).
+
 ## Custom arguments for Exchange declaration
 
 When exchange declaration is made by the Reactive Messaging channel, using the `exchange.declare=true` configuration,

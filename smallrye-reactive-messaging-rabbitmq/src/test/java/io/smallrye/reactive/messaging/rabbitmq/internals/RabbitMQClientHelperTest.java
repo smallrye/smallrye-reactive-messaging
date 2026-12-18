@@ -15,6 +15,7 @@ import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ConnectionFactory;
 
 import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorIncomingConfiguration;
+import io.smallrye.reactive.messaging.rabbitmq.RabbitMQConnectorOutgoingConfiguration;
 import io.smallrye.reactive.messaging.test.common.config.MapBasedConfig;
 
 class RabbitMQClientHelperTest {
@@ -218,6 +219,62 @@ class RabbitMQClientHelperTest {
         assertThat(bindings).containsExactly("events -> events (#)");
     }
 
+    // --- declareOutgoingQueueIfNeeded ---
+
+    @Test
+    void testNoOutgoingQueueWithoutQueueName() throws IOException {
+        List<String> calls = new ArrayList<>();
+        RabbitMQClientHelper.declareOutgoingQueueIfNeeded(recordingChannel(calls), new RabbitMQConnectorOutgoingConfiguration(
+                new MapBasedConfig()
+                        .with("channel-name", "my-channel")
+                        .with("exchange.name", "errors")),
+                null);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void testOutgoingQueueIsDeclaredAndBound() throws IOException {
+        List<String> calls = new ArrayList<>();
+        RabbitMQClientHelper.declareOutgoingQueueIfNeeded(recordingChannel(calls), new RabbitMQConnectorOutgoingConfiguration(
+                new MapBasedConfig()
+                        .with("channel-name", "my-channel")
+                        .with("exchange.name", "errors")
+                        .with("queue.name", "error-queue")
+                        .with("queue.x-queue-type", "quorum")
+                        .with("routing-keys", "a, b")),
+                null);
+        assertThat(calls).containsExactly(
+                "declare error-queue (durable=true, exclusive=false, autoDelete=false, {x-queue-type=quorum})",
+                "error-queue -> errors (a)",
+                "error-queue -> errors (b)");
+    }
+
+    @Test
+    void testOutgoingQueueIsOnlyCheckedWhenNotDeclared() throws IOException {
+        List<String> calls = new ArrayList<>();
+        RabbitMQClientHelper.declareOutgoingQueueIfNeeded(recordingChannel(calls), new RabbitMQConnectorOutgoingConfiguration(
+                new MapBasedConfig()
+                        .with("channel-name", "my-channel")
+                        .with("exchange.name", "errors")
+                        .with("queue.name", "error-queue")
+                        .with("queue.declare", false)),
+                null);
+        assertThat(calls).containsExactly("check error-queue");
+    }
+
+    @Test
+    void testOutgoingQueueIsNotBoundToTheDefaultExchange() throws IOException {
+        List<String> calls = new ArrayList<>();
+        RabbitMQClientHelper.declareOutgoingQueueIfNeeded(recordingChannel(calls), new RabbitMQConnectorOutgoingConfiguration(
+                new MapBasedConfig()
+                        .with("channel-name", "my-channel")
+                        .with("exchange.name", "\"\"")
+                        .with("queue.name", "error-queue")),
+                null);
+        assertThat(calls).containsExactly(
+                "declare error-queue (durable=true, exclusive=false, autoDelete=false, {})");
+    }
+
     private static RabbitMQConnectorIncomingConfiguration incomingConfiguration(boolean queueDeclare) {
         return new RabbitMQConnectorIncomingConfiguration(new MapBasedConfig()
                 .with("channel-name", "my-channel")
@@ -227,13 +284,22 @@ class RabbitMQClientHelperTest {
     }
 
     /**
-     * A channel that records the queue bindings; any other call fails the test.
+     * A channel that records the queue declarations and bindings; any other call fails the test.
      */
     private static Channel recordingChannel(List<String> bindings) {
         return (Channel) Proxy.newProxyInstance(Channel.class.getClassLoader(), new Class<?>[] { Channel.class },
                 (proxy, method, args) -> {
                     if (method.getName().equals("queueBind")) {
                         bindings.add(args[0] + " -> " + args[1] + " (" + args[2] + ")");
+                        return null;
+                    }
+                    if (method.getName().equals("queueDeclare") && args != null && args.length == 5) {
+                        bindings.add("declare " + args[0] + " (durable=" + args[1] + ", exclusive=" + args[2]
+                                + ", autoDelete=" + args[3] + ", " + args[4] + ")");
+                        return null;
+                    }
+                    if (method.getName().equals("queueDeclarePassive")) {
+                        bindings.add("check " + args[0]);
                         return null;
                     }
                     throw new UnsupportedOperationException(method.getName());

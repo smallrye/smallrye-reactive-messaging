@@ -90,7 +90,7 @@ public class OutgoingRabbitMQChannel implements ConfirmListener, ShutdownListene
         connectionHolder.addConnectionEstablishedCallback(conn -> {
             try {
                 Channel ch = connectionHolder.getOrCreateSharedChannel(configuration.getChannel());
-                RabbitMQClientHelper.declareExchangeIfNeeded(ch, configuration, configMaps);
+                declareTopology(ch);
             } catch (IOException e) {
                 log.unableToCreatePublisher(configuration.getChannel(), e);
             }
@@ -155,9 +155,14 @@ public class OutgoingRabbitMQChannel implements ConfirmListener, ShutdownListene
     }
 
     private void setupTopology(Channel ch) throws IOException {
-        RabbitMQClientHelper.declareExchangeIfNeeded(ch, configuration, configMaps);
+        declareTopology(ch);
         log.topologyEstablished(configuration.getChannel(),
                 RabbitMQClientHelper.getExchangeName(configuration));
+    }
+
+    private void declareTopology(Channel ch) throws IOException {
+        RabbitMQClientHelper.declareExchangeIfNeeded(ch, configuration, configMaps);
+        RabbitMQClientHelper.declareOutgoingQueueIfNeeded(ch, configuration, configMaps);
     }
 
     @Override
