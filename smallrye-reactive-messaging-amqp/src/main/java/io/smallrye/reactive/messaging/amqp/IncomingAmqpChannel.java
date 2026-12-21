@@ -18,6 +18,7 @@ import io.opentelemetry.api.OpenTelemetry;
 import io.smallrye.common.annotation.Identifier;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.operators.multi.processors.BroadcastProcessor;
 import io.smallrye.reactive.messaging.amqp.cbs.CbsTokenManager;
 import io.smallrye.reactive.messaging.amqp.fault.AmqpFailureHandler;
@@ -30,6 +31,11 @@ import io.vertx.mutiny.core.Context;
 import io.vertx.mutiny.core.Vertx;
 
 public class IncomingAmqpChannel {
+
+    /**
+     * The default number of items requested by {@code Multi.createBy().merging()}.
+     */
+    private static final int DEFAULT_MERGE_REQUESTS = 128;
 
     private final AmqpOpenTelemetryInstrumenter amqpInstrumenter;
     private final Multi<? extends Message<?>> multi;
@@ -91,7 +97,7 @@ public class IncomingAmqpChannel {
                     resolvedAddress = r.address();
                 })
                 .onItem().transformToMulti(r -> getStreamOfMessages(r, holder, channel, onNack,
-                        cloudEvents, tracing))
+                        cloudEvents, tracing, ic.getInitialCredits()))
                 // Retry on failure.
                 .onFailure().invoke(log::retrieveMessagesRetrying)
                 .onFailure().retry().withBackOff(ofSeconds(1), ofSeconds(interval)).atMost(attempts)
@@ -124,7 +130,8 @@ public class IncomingAmqpChannel {
             String channel,
             AmqpFailureHandler onNack,
             boolean cloudEventEnabled,
-            Boolean tracingEnabled) {
+            Boolean tracingEnabled,
+            int initialCredits) {
         log.receiverListeningAddress(resolvedAddress);
 
         // The processor is used to inject AMQP Connection failure in the stream and trigger a retry.
@@ -135,10 +142,20 @@ public class IncomingAmqpChannel {
         });
         holder.onFailure(processor::onError);
 
+        // emitOn and merging request messages upfront, independently of the downstream demand.
+        // Bound these requests by the initial credits, so the channel does not hold many more unsettled messages.
+        // A non-positive value makes the receiver use its default credits, so keep the defaults here too.
+        int bufferSize = initialCredits > 0
+                ? Math.min(initialCredits, Infrastructure.getBufferSizeS())
+                : Infrastructure.getBufferSizeS();
+        int mergeRequests = initialCredits > 0
+                ? Math.min(initialCredits, DEFAULT_MERGE_REQUESTS)
+                : DEFAULT_MERGE_REQUESTS;
+
         return Multi.createFrom().deferred(
                 () -> {
                     Multi<Message<?>> stream = receiver.toMulti()
-                            .emitOn(c -> VertxContext.runOnContext(holder.getContext().getDelegate(), c))
+                            .emitOn(c -> VertxContext.runOnContext(holder.getContext().getDelegate(), c), bufferSize)
                             .onItem().transformToUniAndConcatenate(m -> {
                                 try {
                                     return Uni.createFrom().item(new AmqpMessage<>(m, holder.getContext(), onNack,
@@ -154,7 +171,7 @@ public class IncomingAmqpChannel {
                                 .transform(m -> amqpInstrumenter.traceIncoming(m, (AmqpMessage<?>) m));
                     }
 
-                    return Multi.createBy().merging().streams(stream, processor);
+                    return Multi.createBy().merging().withRequests(mergeRequests).streams(stream, processor);
                 });
     }
 

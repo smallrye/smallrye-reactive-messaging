@@ -6,6 +6,7 @@ import static org.eclipse.microprofile.reactive.messaging.spi.ConnectorFactory.C
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Flow.Subscriber;
@@ -126,6 +127,57 @@ public class AmqpSourceTest extends AmqpTestBase {
         });
 
         assertThat(count.get()).isEqualTo(msgCount);
+    }
+
+    @Test
+    @Timeout(30)
+    public void testInitialCreditsBoundsUnsettledMessages() throws Exception {
+        int msgCount = 1000;
+        int initialCredits = 2;
+        AtomicInteger sent = new AtomicInteger(1);
+        List<DispositionRecord> dispositionsReceived = Collections.synchronizedList(new ArrayList<>());
+
+        server = setupMockServer(msgCount, dispositionsReceived, executionHolder.vertx().getDelegate(),
+                new CountDownLatch(0), sent);
+
+        String topic = UUID.randomUUID().toString();
+        Map<String, Object> config = getConfig(topic, server.actualPort());
+        config.put("initial-credits", initialCredits);
+
+        provider = createConnector();
+        Flow.Publisher<? extends Message<?>> publisher = provider.getPublisher(new MapBasedConfig(config));
+
+        // A slow consumer: requests a single message and never acknowledges it.
+        List<Message<?>> messages = new CopyOnWriteArrayList<>();
+        publisher.subscribe(new Subscriber<Message<?>>() {
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                s.request(1);
+            }
+
+            @Override
+            public void onNext(Message<?> message) {
+                messages.add(message);
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                // Do nothing.
+            }
+
+            @Override
+            public void onComplete() {
+                // Do nothing.
+            }
+        });
+
+        await().atMost(5, TimeUnit.SECONDS).until(() -> messages.size() == 1);
+        // The messages delivered by the server are unsettled: the connector holds them in its buffers.
+        // They must be bounded by the configured initial credits (receiver, emitOn and merge each hold
+        // at most that many), not by Mutiny's default buffer sizes (256 + 128).
+        await().during(1, TimeUnit.SECONDS).atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(sent.get() - 1).isLessThanOrEqualTo(3 * initialCredits));
+        assertThat(messages).hasSize(1);
     }
 
     @NotNull
@@ -550,8 +602,11 @@ public class AmqpSourceTest extends AmqpTestBase {
 
     private MockServer setupMockServer(int msgCount, List<DispositionRecord> dispositions, Vertx vertx,
             final CountDownLatch startSendLatch) throws Exception {
-        AtomicInteger sent = new AtomicInteger(1);
+        return setupMockServer(msgCount, dispositions, vertx, startSendLatch, new AtomicInteger(1));
+    }
 
+    private MockServer setupMockServer(int msgCount, List<DispositionRecord> dispositions, Vertx vertx,
+            final CountDownLatch startSendLatch, AtomicInteger sent) throws Exception {
         return new MockServer(vertx, serverConnection -> {
             serverConnection.openHandler(serverSender -> {
                 serverConnection.closeHandler(x -> serverConnection.close());
