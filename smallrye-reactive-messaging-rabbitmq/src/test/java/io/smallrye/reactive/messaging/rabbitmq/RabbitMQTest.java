@@ -998,6 +998,68 @@ class RabbitMQTest extends WeldTestBase {
     }
 
     /**
+     * Verifies that the requeue failure strategy honours the delivery limit of a quorum queue.
+     * <p>
+     * Since RabbitMQ 4.3, a message requeued with {@code basic.nack} is not counted as a failed delivery, so it
+     * would never reach the delivery limit and never be dead-lettered.
+     */
+    @Test
+    void testRequeueFailureStrategyReachesDeliveryLimit() {
+        final String dlxName = "dlx7";
+        final String dlqName = "dlq7";
+        final String routingKey = "xyzzy";
+        new MapBasedConfig()
+                .put("mp.messaging.incoming.data.exchange.name", exchangeName)
+                .put("mp.messaging.incoming.data.exchange.durable", false)
+                .put("mp.messaging.incoming.data.queue.name", queueName)
+                .put("mp.messaging.incoming.data.queue.x-queue-type", "quorum")
+                .put("mp.messaging.incoming.data.queue.x-delivery-limit", 2)
+                .put("mp.messaging.incoming.data.routing-keys", routingKey)
+                .put("mp.messaging.incoming.data.connector", RabbitMQConnector.CONNECTOR_NAME)
+                .put("mp.messaging.incoming.data.host", host)
+                .put("mp.messaging.incoming.data.port", port)
+                .put("mp.messaging.incoming.data.tracing.enabled", false)
+                .put("mp.messaging.incoming.data.failure-strategy", RabbitMQFailureHandler.Strategy.REQUEUE)
+                .put("mp.messaging.incoming.data.auto-bind-dlq", true)
+                .put("mp.messaging.incoming.data.dead-letter-exchange", dlxName)
+                .put("mp.messaging.incoming.data.dead-letter-queue-name", dlqName)
+                .put("mp.messaging.incoming.data.dlx.declare", true)
+                .put("mp.messaging.incoming.data-dlq.exchange.name", dlxName)
+                .put("mp.messaging.incoming.data-dlq.exchange.type", "direct")
+                .put("mp.messaging.incoming.data-dlq.queue.name", dlqName)
+                .put("mp.messaging.incoming.data-dlq.routing-keys", routingKey)
+                .put("mp.messaging.incoming.data-dlq.connector", RabbitMQConnector.CONNECTOR_NAME)
+                .put("mp.messaging.incoming.data-dlq.host", host)
+                .put("mp.messaging.incoming.data-dlq.port", port)
+                .put("mp.messaging.incoming.data-dlq.tracing.enabled", false)
+                .put("rabbitmq-username", username)
+                .put("rabbitmq-password", password)
+                .put("rabbitmq-reconnect-attempts", 0)
+                .write();
+
+        weld.addBeanClass(RequeueOnFailureBean.class);
+
+        SmallRyeConfigTestUtil.installConfig();
+        container = weld.initialize();
+        await().until(() -> isRabbitMQConnectorAvailable(container));
+        RequeueOnFailureBean bean = get(container, RequeueOnFailureBean.class);
+
+        List<Integer> list = bean.getResults();
+        List<Integer> dlqList = bean.getDlqResults();
+
+        AtomicInteger counter = new AtomicInteger();
+        usage.produceTenIntegers(exchangeName, queueName, routingKey, counter::getAndIncrement);
+
+        // Each message is delivered once, requeued twice, then dead-lettered
+        await().atMost(20, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(dlqList).containsExactlyInAnyOrder(0, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+        assertThat(list).containsExactlyInAnyOrder(
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+    }
+
+    /**
      * Verifies that consumer arguments can be set.
      */
     @Test

@@ -147,6 +147,9 @@ controlled by the `failure-strategy` channel setting:
 -   `requeue` - this strategy marks the RabbitMQ message as rejected
     with requeue flag to true. The processing continues with the next message,
     but the requeued message will be redelivered to the consumer.
+    On a quorum queue, each requeue counts as a failed delivery: once the queue's
+    delivery limit (`queue.x-delivery-limit`, 20 by default since RabbitMQ 4.0) is reached,
+    the message is dead-lettered, or dropped if the queue has no dead-letter exchange.
 
 The RabbitMQ reject `requeue` flag can be controlled on different failure strategies
 using the {{ javadoc('io.smallrye.reactive.messaging.rabbitmq.og.RabbitMQRejectMetadata') }}.
