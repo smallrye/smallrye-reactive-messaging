@@ -19,7 +19,11 @@ import io.vertx.core.Context;
 
 /**
  * Negative acknowledgement handler for RabbitMQ messages.
- * Calls channel.basicNack() to reject the message with optional requeue.
+ * Calls channel.basicReject() to reject the message with optional requeue.
+ * <p>
+ * {@code basic.reject} is used rather than {@code basic.nack} because, since RabbitMQ 4.3, quorum queues only count a
+ * rejected and requeued message as a failed delivery: a message requeued with {@code basic.nack} never reaches the
+ * queue's {@code x-delivery-limit}. For a single delivery tag, both methods are otherwise equivalent.
  */
 public class RabbitMQNack implements RabbitMQNackHandler {
 
@@ -45,7 +49,7 @@ public class RabbitMQNack implements RabbitMQNackHandler {
 
         return Uni.createFrom().item(() -> {
             try {
-                channel.basicNack(rabbitMetadata.getDeliveryTag(), false, requeue);
+                channel.basicReject(rabbitMetadata.getDeliveryTag(), requeue);
                 return null;
             } catch (ShutdownSignalException e) {
                 log.ackFailedChannelClosed(e);
