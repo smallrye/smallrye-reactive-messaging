@@ -124,25 +124,9 @@ public class ReactiveKafkaShareConsumer<K, V> implements KafkaShareConsumer<K, V
 
         Duration pollTimeout = Duration.ofMillis(pollTimeoutMs);
         Duration retryMaxWait = Duration.ofSeconds(configuration.getRetryMaxWait());
-        Uni<ConsumerRecords<K, V>> poll = runOnPollingThread(c -> {
-            return c.poll(pollTimeout);
-        })
-                .onFailure(t -> isClosed() || t instanceof WakeupException).recoverWithItem(ConsumerRecords::empty)
-                .onFailure(IllegalStateException.class).retry()
-                .withBackOff(Duration.ofMillis(100), retryMaxWait).until(t -> !isClosed())
-                .onItem().transform(cr -> cr.isEmpty() ? null : cr)
-                .plug(e -> {
-                    if (configuration.getRetry()) {
-                        int retryAttempts = configuration.getRetryAttempts() == -1 ? Integer.MAX_VALUE
-                                : configuration.getRetryAttempts();
-                        return e
-                                .onFailure(t -> !isClosed())
-                                .invoke(f -> log.pollFailureRetry(shareGroup, configuration.getChannel(), f))
-                                .onFailure(t -> !isClosed()).retry()
-                                .withBackOff(Duration.ofSeconds(1), retryMaxWait).atMost(retryAttempts);
-                    }
-                    return e;
-                });
+        // Assemble the retries for each poll: the backoff of a retry pipeline keeps its attempt count,
+        // so a pipeline shared by all polls would wait longer after every failure.
+        Uni<ConsumerRecords<K, V>> poll = Uni.createFrom().deferred(() -> poll(pollTimeout, retryMaxWait));
         stream = new PausablePollingStream<>(clientId, poll, (records, p) -> {
             if (records != null) {
                 for (ConsumerRecord<K, V> r : records) {
@@ -189,6 +173,28 @@ public class ReactiveKafkaShareConsumer<K, V> implements KafkaShareConsumer<K, V
         return withConsumerOnPollingThread()
                 .invoke(action)
                 .replaceWithVoid();
+    }
+
+    private Uni<ConsumerRecords<K, V>> poll(Duration pollTimeout, Duration retryMaxWait) {
+        return runOnPollingThread(c -> {
+            return c.poll(pollTimeout);
+        })
+                .onFailure(t -> isClosed() || t instanceof WakeupException).recoverWithItem(ConsumerRecords::empty)
+                .onFailure(IllegalStateException.class).retry()
+                .withBackOff(Duration.ofMillis(100), retryMaxWait).until(t -> !isClosed())
+                .onItem().transform(cr -> cr.isEmpty() ? null : cr)
+                .plug(e -> {
+                    if (configuration.getRetry()) {
+                        int retryAttempts = configuration.getRetryAttempts() == -1 ? Integer.MAX_VALUE
+                                : configuration.getRetryAttempts();
+                        return e
+                                .onFailure(t -> !isClosed())
+                                .invoke(f -> log.pollFailureRetry(shareGroup, configuration.getChannel(), f))
+                                .onFailure(t -> !isClosed()).retry()
+                                .withBackOff(Duration.ofSeconds(1), retryMaxWait).atMost(retryAttempts);
+                    }
+                    return e;
+                });
     }
 
     @CheckReturnValue

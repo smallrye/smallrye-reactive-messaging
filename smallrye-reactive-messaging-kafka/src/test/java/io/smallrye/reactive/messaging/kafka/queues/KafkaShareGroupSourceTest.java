@@ -130,6 +130,31 @@ public class KafkaShareGroupSourceTest extends KafkaCompanionTestBase {
     }
 
     @Test
+    public void testShareGroupSourceKeepsUpWhenRecordsAreAcknowledgedLater() {
+        companion.topics().createAndWait(topic, 1);
+        MapBasedConfig config = newCommonConfigForShareGroup()
+                .with("value.deserializer", IntegerDeserializer.class.getName());
+        source = createShareGroupSource(groupId, config);
+
+        // Each record is acknowledged a little later, so the next poll often finds unacknowledged records
+        // and fails with an IllegalStateException that the consumer retries.
+        AtomicInteger acknowledged = new AtomicInteger();
+        source.getStream().call(record -> Uni.createFrom().voidItem()
+                .onItem().delayIt().by(Duration.ofMillis(1))
+                .chain(() -> Uni.createFrom().completionStage(record.ack()))
+                .invoke(acknowledged::incrementAndGet))
+                .subscribe().with(msg -> {
+                });
+
+        companion.consumerGroups().waitForShareGroupAssignment(groupId)
+                .await().atMost(Duration.ofSeconds(20));
+
+        companion.produceIntegers().usingGenerator(i -> new ProducerRecord<>(topic, "hello", i), 5000);
+
+        await().atMost(60, SECONDS).until(() -> acknowledged.get() >= 5000);
+    }
+
+    @Test
     public void testShareGroupSourceWithNack() {
         companion.topics().createAndWait(topic, 1);
         MapBasedConfig config = newCommonConfigForShareGroup()
