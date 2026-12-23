@@ -35,6 +35,7 @@ public class ConnectionHolder {
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final int reconnectAttempts;
     private final int reconnectInterval;
+    private final Address[] addresses;
     private final Set<String> channels = ConcurrentHashMap.newKeySet();
 
     private volatile Connection connection;
@@ -57,12 +58,28 @@ public class ConnectionHolder {
             io.vertx.mutiny.core.Vertx mutinyVertx,
             int reconnectAttempts,
             int reconnectInterval) {
+        this(factory, channelName, connectionName, mutinyVertx, reconnectAttempts, reconnectInterval, null);
+    }
+
+    /**
+     * Creates a holder that connects to one of the given addresses (the {@code addresses} attribute), trying the next
+     * one when a node can't be reached. With {@code null} or an empty array it connects to the factory's host and port.
+     */
+    public ConnectionHolder(
+            ConnectionFactory factory,
+            String channelName,
+            String connectionName,
+            io.vertx.mutiny.core.Vertx mutinyVertx,
+            int reconnectAttempts,
+            int reconnectInterval,
+            Address[] addresses) {
         this.factory = factory;
         this.channelName = channelName;
         this.connectionName = connectionName;
         this.vertx = mutinyVertx.getDelegate();
         this.reconnectAttempts = reconnectAttempts;
         this.reconnectInterval = reconnectInterval;
+        this.addresses = addresses;
         this.context = ((VertxInternal) vertx).createEventLoopContext();
     }
 
@@ -90,7 +107,9 @@ public class ConnectionHolder {
                 try {
                     log.establishingConnection(channelName);
 
-                    Connection conn = factory.newConnection(connectionName);
+                    Connection conn = addresses != null && addresses.length > 0
+                            ? factory.newConnection(addresses, connectionName)
+                            : factory.newConnection(connectionName);
 
                     // Set connection before recovery listeners so createChannel() works in recovery callbacks
                     connection = conn;

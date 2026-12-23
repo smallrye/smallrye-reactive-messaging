@@ -204,7 +204,25 @@ public class RabbitMQClientHelper {
                         config instanceof RabbitMQConnectorIncomingConfiguration ? "Incoming" : "Outgoing"));
     }
 
+    /**
+     * Returns the addresses configured with the {@code addresses} attribute, which override {@code host} and {@code port},
+     * or {@code null} if the attribute isn't set or the connection factory comes from a bean.
+     */
+    public static Address[] resolveAddresses(RabbitMQConnectorCommonConfiguration config) {
+        if (config.getClientOptionsName().isPresent()) {
+            return null;
+        }
+        return config.getAddresses()
+                .map(Address::parseAddresses)
+                .filter(addresses -> addresses.length > 0)
+                .orElse(null);
+    }
+
     public static String computeConnectionFingerprint(ConnectionFactory factory) {
+        return computeConnectionFingerprint(factory, null);
+    }
+
+    public static String computeConnectionFingerprint(ConnectionFactory factory, Address[] addresses) {
         String raw = factory.getHost()
                 + ":" + factory.getPort()
                 + ":" + factory.getVirtualHost()
@@ -215,7 +233,8 @@ public class RabbitMQClientHelper {
                 + ":" + factory.getRequestedChannelMax()
                 + ":" + factory.getRequestedHeartbeat()
                 + ":" + factory.getNetworkRecoveryInterval()
-                + ":" + factory.isSSL();
+                + ":" + factory.isSSL()
+                + (addresses == null ? "" : ":" + Arrays.toString(addresses));
         return sha256(raw);
     }
 
