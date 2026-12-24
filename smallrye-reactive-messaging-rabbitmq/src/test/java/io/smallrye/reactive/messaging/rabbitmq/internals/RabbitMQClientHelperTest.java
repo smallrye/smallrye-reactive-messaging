@@ -136,6 +136,24 @@ class RabbitMQClientHelperTest {
         assertThat(fingerprint).matches("[0-9a-f]+");
     }
 
+    @Test
+    void testDifferentAddressesProduceDifferentFingerprints() {
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setHost("localhost");
+
+        assertThat(RabbitMQClientHelper.computeConnectionFingerprint(factory, "host-a:5672,host-b:5672"))
+                .isNotEqualTo(RabbitMQClientHelper.computeConnectionFingerprint(factory, "host-c:5672,host-d:5672"));
+    }
+
+    @Test
+    void testNoAddressesProduceSameFingerprintAsSingleArg() {
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setHost("localhost");
+
+        assertThat(RabbitMQClientHelper.computeConnectionFingerprint(factory, ""))
+                .isEqualTo(RabbitMQClientHelper.computeConnectionFingerprint(factory));
+    }
+
     // --- serverQueueName ---
 
     @Test

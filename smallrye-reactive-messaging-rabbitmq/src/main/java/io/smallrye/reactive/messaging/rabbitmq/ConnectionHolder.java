@@ -28,6 +28,7 @@ import io.vertx.core.internal.VertxInternal;
 public class ConnectionHolder {
 
     private final ConnectionFactory factory;
+    private final Address[] addresses;
     private final String channelName;
     private final String connectionName;
     private final Vertx vertx;
@@ -47,7 +48,7 @@ public class ConnectionHolder {
             ConnectionFactory factory,
             String channelName,
             io.vertx.mutiny.core.Vertx mutinyVertx) {
-        this(factory, channelName, channelName, mutinyVertx, 0, 10);
+        this(factory, channelName, channelName, mutinyVertx, 0, 10, null);
     }
 
     public ConnectionHolder(
@@ -57,7 +58,19 @@ public class ConnectionHolder {
             io.vertx.mutiny.core.Vertx mutinyVertx,
             int reconnectAttempts,
             int reconnectInterval) {
+        this(factory, channelName, connectionName, mutinyVertx, reconnectAttempts, reconnectInterval, null);
+    }
+
+    public ConnectionHolder(
+            ConnectionFactory factory,
+            String channelName,
+            String connectionName,
+            io.vertx.mutiny.core.Vertx mutinyVertx,
+            int reconnectAttempts,
+            int reconnectInterval,
+            Address[] addresses) {
         this.factory = factory;
+        this.addresses = addresses;
         this.channelName = channelName;
         this.connectionName = connectionName;
         this.vertx = mutinyVertx.getDelegate();
@@ -90,7 +103,9 @@ public class ConnectionHolder {
                 try {
                     log.establishingConnection(channelName);
 
-                    Connection conn = factory.newConnection(connectionName);
+                    Connection conn = addresses != null
+                            ? factory.newConnection(addresses, connectionName)
+                            : factory.newConnection(connectionName);
 
                     // Set connection before recovery listeners so createChannel() works in recovery callbacks
                     connection = conn;
