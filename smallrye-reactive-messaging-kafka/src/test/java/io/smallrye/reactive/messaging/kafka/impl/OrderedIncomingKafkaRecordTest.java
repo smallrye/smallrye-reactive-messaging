@@ -107,17 +107,42 @@ class OrderedIncomingKafkaRecordTest {
                 .toCompletableFuture().join());
     }
 
-    private IncomingKafkaRecord<String, String> record(Uni<Void> ackResult, Uni<Void> nackResult) {
-        KafkaCommitHandler commitHandler = new KafkaCommitHandler() {
+    @Test
+    void shouldRunPostProcessingOnceWhenFailureHandlerAcksTheRecord() {
+        AtomicInteger acks = new AtomicInteger();
+        AtomicInteger postProcessing = new AtomicInteger();
+        // dead-letter-queue, delayed-retry-topic and ignore acknowledge the record they are given
+        KafkaFailureHandler ackingFailureHandler = new KafkaFailureHandler() {
             @Override
-            public <K, V> Uni<Void> handle(IncomingKafkaRecord<K, V> record) {
-                return ackResult;
+            public <K, V> Uni<Void> handle(IncomingKafkaRecord<K, V> record, Throwable reason, Metadata metadata) {
+                return Uni.createFrom().completionStage(record.ack());
             }
         };
+        OrderedIncomingKafkaRecord<String, String> record = new OrderedIncomingKafkaRecord<>(
+                record(Uni.createFrom().voidItem().invoke(acks::incrementAndGet), ackingFailureHandler),
+                postProcessing::incrementAndGet);
+
+        record.nack(new RuntimeException("processing failed"), Metadata.empty()).toCompletableFuture().join();
+
+        assertThat(acks).hasValue(1);
+        assertThat(postProcessing).hasValue(1);
+    }
+
+    private IncomingKafkaRecord<String, String> record(Uni<Void> ackResult, Uni<Void> nackResult) {
         KafkaFailureHandler failureHandler = new KafkaFailureHandler() {
             @Override
             public <K, V> Uni<Void> handle(IncomingKafkaRecord<K, V> record, Throwable reason, Metadata metadata) {
                 return nackResult;
+            }
+        };
+        return record(ackResult, failureHandler);
+    }
+
+    private IncomingKafkaRecord<String, String> record(Uni<Void> ackResult, KafkaFailureHandler failureHandler) {
+        KafkaCommitHandler commitHandler = new KafkaCommitHandler() {
+            @Override
+            public <K, V> Uni<Void> handle(IncomingKafkaRecord<K, V> record) {
+                return ackResult;
             }
         };
         return new IncomingKafkaRecord<>(
