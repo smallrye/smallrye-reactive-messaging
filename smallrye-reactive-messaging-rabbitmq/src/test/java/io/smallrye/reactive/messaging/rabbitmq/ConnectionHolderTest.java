@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import com.rabbitmq.client.Address;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
@@ -21,6 +22,37 @@ import io.vertx.mutiny.core.Vertx;
  * Tests for the ConnectionHolder class (Phase 2.1: Connection Management)
  */
 public class ConnectionHolderTest extends RabbitMQBrokerTestBase {
+
+    @Test
+    public void testConnectionUsesConfiguredAddresses() {
+        Vertx vertx = Vertx.vertx();
+        try {
+            ConnectionFactory factory = new ConnectionFactory();
+            // nothing listens on 127.0.0.1:1, so the connection can only succeed
+            // if the given addresses are used instead of the factory host and port
+            factory.setHost("127.0.0.1");
+            factory.setPort(1);
+            factory.setUsername(username);
+            factory.setPassword(password);
+            factory.setConnectionTimeout(5000);
+
+            Address[] addresses = new Address[] {
+                    new Address("127.0.0.1", 1),
+                    new Address(host, port)
+            };
+            ConnectionHolder holder = new ConnectionHolder(factory, "test-channel", "test-connection",
+                    vertx, 0, 10, addresses);
+
+            Connection connection = holder.connect().await().indefinitely();
+
+            assertThat(connection).isNotNull();
+            assertThat(connection.isOpen()).isTrue();
+
+            holder.close();
+        } finally {
+            vertx.closeAndAwait();
+        }
+    }
 
     @Test
     public void testBasicConnectionEstablishment() {

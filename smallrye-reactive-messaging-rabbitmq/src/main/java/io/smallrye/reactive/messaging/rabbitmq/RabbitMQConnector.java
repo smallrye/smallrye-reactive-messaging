@@ -19,6 +19,7 @@ import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 
+import com.rabbitmq.client.Address;
 import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.impl.CredentialsProvider;
 
@@ -307,17 +308,22 @@ public class RabbitMQConnector implements InboundConnector, OutboundConnector, H
         ConnectionFactory factory = RabbitMQClientHelper
                 .createConnectionFactory(config, connectionFactories, credentialsProviders, configCustomizers);
         String connectionName = RabbitMQClientHelper.resolveConnectionName(config);
-        String fingerprint = RabbitMQClientHelper.computeConnectionFingerprint(factory);
+        String fingerprint = RabbitMQClientHelper.computeConnectionFingerprint(factory,
+                config.getAddresses().orElse(""));
         String existing = connectionFingerprints.putIfAbsent(connectionName, fingerprint);
         if (existing != null && !existing.equals(fingerprint)) {
             throw ex.illegalStateSharedConnectionConfigMismatch(connectionName);
         }
         channelFingerprints.put(channel, fingerprint);
+        Address[] addresses = config.getAddresses()
+                .map(Address::parseAddresses)
+                .orElse(null);
         return connections.compute(fingerprint,
                 (key, current) -> {
                     if (current == null) {
                         current = new ConnectionHolder(factory, channel, connectionName,
-                                executionHolder.vertx(), config.getReconnectAttempts(), config.getReconnectInterval());
+                                executionHolder.vertx(), config.getReconnectAttempts(), config.getReconnectInterval(),
+                                addresses);
                     }
                     return current.retain(channel);
                 });

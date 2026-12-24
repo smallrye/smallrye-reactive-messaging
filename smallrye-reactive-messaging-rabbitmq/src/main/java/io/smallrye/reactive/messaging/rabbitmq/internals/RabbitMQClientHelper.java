@@ -93,11 +93,7 @@ public class RabbitMQClientHelper {
 
         String connectionName = resolveConnectionName(config);
 
-        Address[] addresses = config.getAddresses()
-                .map(Address::parseAddresses)
-                .orElseGet(() -> new Address[] { new Address(config.getHost(), config.getPort()) });
-
-        log.brokerConfigured(Arrays.toString(addresses), config.getChannel());
+        log.brokerConfigured(Arrays.toString(resolveAddresses(config)), config.getChannel());
 
         ConnectionFactory factory = new ConnectionFactory();
 
@@ -197,6 +193,12 @@ public class RabbitMQClientHelper {
         }
     }
 
+    public static Address[] resolveAddresses(RabbitMQConnectorCommonConfiguration config) {
+        return config.getAddresses()
+                .map(Address::parseAddresses)
+                .orElseGet(() -> new Address[] { new Address(config.getHost(), config.getPort()) });
+    }
+
     public static String resolveConnectionName(RabbitMQConnectorCommonConfiguration config) {
         return config.getSharedConnectionName()
                 .orElseGet(() -> String.format("%s (%s)",
@@ -205,7 +207,12 @@ public class RabbitMQClientHelper {
     }
 
     public static String computeConnectionFingerprint(ConnectionFactory factory) {
-        String raw = factory.getHost()
+        return computeConnectionFingerprint(factory, "");
+    }
+
+    public static String computeConnectionFingerprint(ConnectionFactory factory, String addresses) {
+        String raw = addresses
+                + ":" + factory.getHost()
                 + ":" + factory.getPort()
                 + ":" + factory.getVirtualHost()
                 + ":" + factory.getUsername()
