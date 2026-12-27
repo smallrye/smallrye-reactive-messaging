@@ -2,11 +2,17 @@ package io.smallrye.reactive.messaging.mqtt.session.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.AfterAll;
@@ -16,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.invocation.InvocationOnMock;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
@@ -31,10 +38,24 @@ import io.smallrye.reactive.messaging.mqtt.session.SessionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SessionState;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionState;
+import io.vertx.core.Context;
+import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.internal.VertxInternal;
+import io.vertx.mqtt.MqttClient;
 import io.vertx.mutiny.core.Vertx;
 
 class MqttClientSessionImplTest {
+
+    /**
+     * Maximum time for one operation of the session.
+     */
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    /**
+     * Pause of a slow caller, much longer than the broker needs to acknowledge a request.
+     */
+    private static final Duration PAUSE_OF_SLOW_CALLER = Duration.ofMillis(500);
 
     static GenericContainer<?> mosquitto = new GenericContainer<>("eclipse-mosquitto:2.0")
             .withExposedPorts(1883)
@@ -690,5 +711,155 @@ class MqttClientSessionImplTest {
         original.setPublishMaxRetries(7);
         MqttClientSessionOptions copy = new MqttClientSessionOptions(original);
         assertThat(copy.getPublishMaxRetries()).isEqualTo(7);
+    }
+
+    @Test
+    void subscribeCompletesWhenAcknowledgedBeforeSlowCallerContinues() {
+
+        final var topic = "test/early-suback";
+        final var session = startSession();
+        final var client = spyClient(session);
+
+        // The session closes the connection when it receives a SUBACK that it does not expect. It then reconnects
+        // and subscribes again, so the future completes anyway. Only the state changes reveal the problem.
+
+        final var stateChanges = new CopyOnWriteArrayList<SessionState>();
+        session.sessionStateHandler(event -> stateChanges.add(event.getSessionState()));
+
+        doAnswer(this::sendAsSlowCaller)
+                .when(client)
+                .subscribe(anyMap());
+
+        final var subscribed = callFromWorker(() -> session.subscribe(topic, RequestedQoS.QOS_1));
+
+        assertThat(subscribed)
+                .succeedsWithin(TIMEOUT)
+                .isEqualTo(RequestedQoS.QOS_1.toInteger());
+
+        assertThat(stateChanges)
+                .as("The connection stays open")
+                .isEmpty();
+    }
+
+    @Test
+    void unsubscribeCompletesWhenAcknowledgedBeforeSlowCallerContinues() {
+
+        final var topic = "test/early-unsuback";
+        final var session = startSession();
+        final var client = spyClient(session);
+
+        assertThat(toCompletableFuture(session.subscribe(topic, RequestedQoS.QOS_1)))
+                .succeedsWithin(TIMEOUT);
+
+        doAnswer(this::sendAsSlowCaller)
+                .when(client)
+                .unsubscribe(anyString());
+
+        final var unsubscribed = callFromWorker(() -> session.unsubscribe(topic));
+
+        assertThat(unsubscribed)
+                .succeedsWithin(TIMEOUT);
+
+        assertThat(session.getSubscriptionState(topic))
+                .isEqualTo(SubscriptionState.UNSUBSCRIBED);
+    }
+
+    @Test
+    void subscribeBeforeStartCompletesAfterConnection() {
+
+        final var session = MqttClientSession.create(vertx.getDelegate(), defaultOptions());
+
+        // There is no connection yet. The session remembers the topic and subscribes to it after it connects.
+
+        final var subscribed = toCompletableFuture(session.subscribe("test/before-start", RequestedQoS.QOS_1));
+
+        session.start();
+
+        assertThat(subscribed)
+                .succeedsWithin(TIMEOUT)
+                .isEqualTo(RequestedQoS.QOS_1.toInteger());
+    }
+
+    /**
+     * Creates a session and waits until it is connected.
+     *
+     * @return The connected session.
+     */
+    private MqttClientSessionImpl startSession() {
+
+        final var session = new MqttClientSessionImpl(vertx.getDelegate(), defaultOptions());
+        final var started = toCompletableFuture(session.start());
+
+        assertThat(started)
+                .succeedsWithin(TIMEOUT);
+
+        return session;
+    }
+
+    /**
+     * Replaces the MQTT client of a connected session with a spy, so that a test can change how it sends requests.
+     *
+     * @param session The connected session.
+     * @return The spy, which the session uses from now on.
+     */
+    private MqttClient spyClient(MqttClientSessionImpl session) {
+
+        final var client = session.getClient();
+        final var spy = spy(client);
+
+        session.setClient(spy);
+
+        return spy;
+    }
+
+    /**
+     * Calls the session from a worker thread. The connection uses an event loop, so the caller and the connection are
+     * always on different threads.
+     *
+     * @param <T> The type of the result.
+     * @param operation The call to make.
+     * @return The result of the call.
+     */
+    private <T> CompletableFuture<T> callFromWorker(Supplier<Future<T>> operation) {
+
+        final var result = new CompletableFuture<T>();
+        final var internalVertx = (VertxInternal) vertx.getDelegate();
+        final var worker = internalVertx.createWorkerContext();
+
+        worker.runOnContext(ignored -> operation.get()
+                .onSuccess(result::complete)
+                .onFailure(result::completeExceptionally));
+
+        return result;
+    }
+
+    /**
+     * Sends a request with the real client and, on a worker thread, pauses before it returns.
+     * <p>
+     * The session records a request only after the client returns. If it sends the request from the thread of the
+     * caller, the pause gives the broker time to acknowledge a request that the session has not recorded yet. The
+     * acknowledgement is then lost, and the test fails.
+     * <p>
+     * The session should send the request from the event loop of the connection instead. There is no pause in that
+     * case, and the acknowledgement has to wait until the event loop has recorded the request.
+     *
+     * @param request The intercepted call of the client.
+     * @return The result of the real client.
+     */
+    private Object sendAsSlowCaller(InvocationOnMock request) throws Throwable {
+
+        final var sent = request.callRealMethod();
+
+        if (Context.isOnWorkerThread()) {
+            Thread.sleep(PAUSE_OF_SLOW_CALLER.toMillis());
+        }
+
+        return sent;
+    }
+
+    private static <T> CompletableFuture<T> toCompletableFuture(Future<T> future) {
+        return future
+                .toCompletionStage()
+                .toCompletableFuture();
     }
 }
