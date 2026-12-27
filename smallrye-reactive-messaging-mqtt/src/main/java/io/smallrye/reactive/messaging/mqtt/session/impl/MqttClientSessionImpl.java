@@ -29,6 +29,7 @@ import io.smallrye.reactive.messaging.mqtt.session.SubscriptionEvent;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionOptions;
 import io.smallrye.reactive.messaging.mqtt.session.SubscriptionState;
 import io.vertx.core.AsyncResult;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
@@ -69,6 +70,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
 
     // holds the actual MQTT client connection
     private MqttClient client;
+    private volatile Context clientContext;
     // an optional reconnect timer
     private Long reconnectTimer;
     // stores the last CONNACK message for v5 properties
@@ -149,7 +151,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
     @Override
     public Future<Integer> subscribe(String topic, RequestedQoS qos) {
         Promise<Integer> result = Promise.promise();
-        this.vertx.runOnContext(x -> doSubscribe(topic, qos, result));
+        this.vertx.runOnContext(x -> runOnConnectionContext(() -> doSubscribe(topic, qos, result)));
         return result.future();
     }
 
@@ -165,15 +167,37 @@ public class MqttClientSessionImpl implements MqttClientSession {
         Promise<Integer> result = Promise.promise();
         SubscriptionOptions opts = new SubscriptionOptions(qos, noLocal, retainAsPublished, retainHandling,
                 subscriptionIdentifier);
-        this.vertx.runOnContext(x -> doSubscribe(topic, opts, result));
+        this.vertx.runOnContext(x -> runOnConnectionContext(() -> doSubscribe(topic, opts, result)));
         return result.future();
     }
 
     @Override
     public Future<Void> unsubscribe(String topic) {
         Promise<Void> result = Promise.promise();
-        this.vertx.runOnContext(x -> doUnsubscribe(topic, result));
+        this.vertx.runOnContext(x -> runOnConnectionContext(() -> doUnsubscribe(topic, result)));
         return result.future();
+    }
+
+    /**
+     * Runs operation on the context of the connection, so that the pending request is recorded before the
+     * acknowledgement is processed.
+     *
+     * @param operation The operation to run.
+     */
+    private void runOnConnectionContext(Runnable operation) {
+
+        final Context connectionContext = this.clientContext;
+
+        if (connectionContext == null || connectionContext == Vertx.currentContext()) {
+            operation.run();
+            return;
+        }
+
+        // The runOnContext queues a task and returns. The task checks the context again, because the session
+        // may have disconnected or reconnected on another context before the task runs. Usually, nothing has
+        // changed and the task runs the operation, but better to be safe than sorry.
+
+        connectionContext.runOnContext(x -> runOnConnectionContext(operation));
     }
 
     private void doStart(Promise<Void> handler) {
@@ -346,6 +370,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
             case DISCONNECTING:
                 break;
             case DISCONNECTED:
+                this.clientContext = null;
                 this.pendingUnsubscribes.clear();
                 this.pendingSubscribes.clear();
                 if (!this.running || this.options.isCleanSession()) {
@@ -496,6 +521,7 @@ public class MqttClientSessionImpl implements MqttClientSession {
         this.reconnectTimer = null;
 
         // create client
+        this.clientContext = Vertx.currentContext();
         this.client = MqttClient.create(this.vertx, this.options);
         this.client.exceptionHandler(this::exceptionCaught);
         this.client.closeHandler(x -> connectionClosed());
@@ -1106,6 +1132,16 @@ public class MqttClientSessionImpl implements MqttClientSession {
                 this.pendingPublishes.put(packetId, pending);
             }).onFailure(err -> retryOrFail(pending, err));
         });
+    }
+
+    // For unit tests so we do not have to use reflections.
+    MqttClient getClient() {
+        return client;
+    }
+
+    // For unit tests so we do not have to use reflections.
+    void setClient(MqttClient client) {
+        this.client = client;
     }
 
     static final class PendingPublish {
